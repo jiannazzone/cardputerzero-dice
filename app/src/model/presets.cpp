@@ -7,6 +7,11 @@
 #include <fstream>
 #include <sstream>
 
+#include <fcntl.h>
+#include <pwd.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 namespace dice {
 namespace {
 
@@ -26,9 +31,15 @@ std::string Preset::formula() const {
 std::string PresetStore::default_path() {
     namespace fs = std::filesystem;
     fs::path base;
-    if (const char* x = std::getenv("XDG_CONFIG_HOME"); x && x[0] == '/') base = x;
-    else if (const char* h = std::getenv("HOME"); h && h[0]) base = fs::path(h) / ".config";
-    else base = "/tmp";
+    if (const char* x = std::getenv("XDG_CONFIG_HOME"); x && x[0] == '/') {
+        base = x;
+    } else if (const char* h = std::getenv("HOME"); h && h[0] == '/') {
+        base = fs::path(h) / ".config";
+    } else if (const passwd* pw = getpwuid(getuid()); pw && pw->pw_dir && pw->pw_dir[0] == '/') {
+        base = fs::path(pw->pw_dir) / ".config";
+    } else {
+        return {};  // no private home: keep presets in memory only (never fall back to shared /tmp)
+    }
     return (base / "cardputer-dice" / "presets.txt").string();
 }
 
@@ -36,6 +47,7 @@ PresetStore::PresetStore(std::string path) : path_(std::move(path)) {}
 
 void PresetStore::load() {
     items_.clear();
+    if (path_.empty()) return;
     std::ifstream f(path_);
     std::string line;
     while (std::getline(f, line) && items_.size() < kMaxPresets) {
@@ -56,21 +68,38 @@ void PresetStore::load() {
 
 bool PresetStore::save() const {
     namespace fs = std::filesystem;
+    if (path_.empty()) return false;
+    const fs::path dir = fs::path(path_).parent_path();
     std::error_code ec;
-    fs::create_directories(fs::path(path_).parent_path(), ec);
-    const std::string tmp = path_ + ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::trunc);
-        if (!f) return false;
-        for (const auto& p : items_) {
-            f << p.name << '\t';
-            for (int i = 0; i < kDieKinds; ++i) f << (i ? "," : "") << p.counts[i];
-            f << '\n';
-        }
-        if (!f) return false;
+    fs::create_directories(dir, ec);
+    chmod(dir.c_str(), 0700);  // presets are private to this user
+
+    std::string data;
+    for (const auto& p : items_) {
+        data += p.name + '\t';
+        for (int i = 0; i < kDieKinds; ++i) data += (i ? "," : "") + std::to_string(p.counts[i]);
+        data += '\n';
     }
-    fs::rename(tmp, path_, ec);  // atomic replace, so a power cut can't leave half a file
-    return !ec;
+
+    // mkstemp creates a fresh, unpredictable file with O_EXCL and mode 0600, so a pre-planted
+    // symlink can't redirect the write. Then rename() atomically replaces the old file.
+    std::string tmp = path_ + ".XXXXXX";
+    const int fd = mkstemp(tmp.data());
+    if (fd < 0) return false;
+    size_t off = 0;
+    bool ok = true;
+    while (off < data.size()) {
+        const ssize_t n = write(fd, data.data() + off, data.size() - off);
+        if (n <= 0) { ok = false; break; }
+        off += static_cast<size_t>(n);
+    }
+    ok = (fsync(fd) == 0) && ok;
+    ok = (close(fd) == 0) && ok;
+    if (!ok || std::rename(tmp.c_str(), path_.c_str()) != 0) {
+        unlink(tmp.c_str());
+        return false;
+    }
+    return true;
 }
 
 int PresetStore::upsert(const Preset& p) {

@@ -21,7 +21,8 @@ public:
     static constexpr size_t kMaxPresets = 30;
     static constexpr size_t kMaxNameLength = 20;
 
-    // Default location: $XDG_CONFIG_HOME/cardputer-dice/presets.txt or ~/.config/cardputer-dice/presets.txt
+    // Default location: $XDG_CONFIG_HOME or ~/.config (from $HOME or the passwd entry), then
+    // cardputer-dice/presets.txt. Empty when there is no private home: presets stay in memory.
     static std::string default_path();
 
     explicit PresetStore(std::string path = default_path());
