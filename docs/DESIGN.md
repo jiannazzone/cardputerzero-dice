@@ -26,13 +26,25 @@
 - Nat 20 green, nat 1 red, plus a brief screen-edge flash.
 
 ## Animation
-- IMU models: dice jitter/spin while shaking, settle ~0.3 s after motion stops.
-- Enter, and every roll on the Lite: fixed ~0.6 s tumble.
+- **Flat dice never move.** A roll spins the numbers on their faces like a slot machine
+  (fast at first, slowing to ~220 ms per change) and lands after ~0.9 s (~0.6 s after a shake).
+- While shaking (IMU models), numbers spin continuously; the roll lands ~0.3 s after motion stops.
+- A first attempt with dice flying and bouncing around the tray looked chaotic with flat
+  outlines and was dropped. **Movement and physics belong to the 3D look** (next iteration).
 
 ## v1 extras
 - Roll history (Tab), saved presets (letter keys), entropy view, sound (rattle + settle click).
 
+## Dice look
+- **User setting: Flat or 3D.**
+- **v1 ships Flat** (outlines: triangle d4, square d6, diamond d8, kite d10, pentagon d12,
+  hexagon d20, d% as two d10s; big number centered; kept d20 teal, dropped one dimmed).
+- **3D comes in the next iteration.** Prototype: real polyhedra (tetrahedron, cube, octahedron,
+  pentagonal trapezohedron, dodecahedron, icosahedron), orthographic projection, back-face culling,
+  one-light flat shading, number on the face toward the viewer; tumble rotates the same model.
+  First pass still "feels off": revisit proportions, d4 vertex numbering, number legibility at
+  18–26 px, camera tilt, and palettes. Saved in `docs/prototypes/dice-3d.html`.
+
 ## Open
-- Dice look: flat outlines vs faux 3D (undecided).
 - Preset save/recall gesture.
 - Verify on device: two-key chords (digit + F/X) register without ghosting on the TCA8418 matrix.

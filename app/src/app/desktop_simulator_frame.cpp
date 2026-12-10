@@ -11,6 +11,7 @@
 #include "asset_manager.h"
 #include "desktop_virtual_keypad.h"
 #include "linux_input.h"
+#include "raw_keys.h"
 #include "logger.h"
 #include "theme.h"
 
@@ -27,6 +28,29 @@ constexpr SDL_Rect kScreenRect{DesktopSimulatorFrame::kScreenX,
                                DesktopSimulatorFrame::kScreenY,
                                view::kScreenWidth,
                                view::kScreenHeight};
+
+// Mac keyboard -> the evdev codes the CardputerZero keyboard sends (see raw_keys.h).
+uint16_t map_raw_key(SDL_Keycode key) {
+    namespace k = platform::keys;
+    if (key >= SDLK_1 && key <= SDLK_9) return static_cast<uint16_t>(k::k1 + (key - SDLK_1));
+    switch (key) {
+        case SDLK_0: return k::k0;
+        case SDLK_ESCAPE: return k::kEsc;
+        case SDLK_BACKSPACE: return k::kBackspace;
+        case SDLK_TAB: return k::kTab;
+        case SDLK_RETURN: return k::kEnter;
+        case SDLK_SPACE: return k::kSpace;
+        case SDLK_LSHIFT: return k::kLeftShift;
+        case SDLK_RSHIFT: return k::kRightShift;
+        case SDLK_a: return k::kA;
+        case SDLK_d: return k::kD;
+        case SDLK_e: return k::kE;
+        case SDLK_f: return k::kF;
+        case SDLK_x: return k::kX;
+        case SDLK_BACKQUOTE: return k::kSimShake;  // hold ` to simulate shaking
+        default: return 0;
+    }
+}
 
 uint32_t map_control_key(SDL_Keycode key) {
     switch (key) {
@@ -372,6 +396,9 @@ void DesktopSimulatorFrame::handle_event(const SDL_Event& event, bool& running) 
         case SDL_KEYUP: {
             if (event.key.repeat) {
                 return;
+            }
+            if (const auto code = map_raw_key(event.key.keysym.sym)) {
+                platform::keys::push({code, event.type == SDL_KEYDOWN, platform::keys::now_us()});
             }
             const auto control = map_control_key(event.key.keysym.sym);
             if (control != 0) {

@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<!-- 3D dice prototype (first pass, parked for the next iteration).
+     Real polyhedra -> convex hull faces -> orthographic projection, back-face culling,
+     one-light flat shading, result number on the face pointing at the viewer.
+     Open in a browser; click Tumble to preview the roll animation. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dice 3D prototype</title>
+<style>
+  body { background: #0d0e10; color: #e8e6df; font-family: system-ui, sans-serif; margin: 24px; }
+  svg { display: block; border-radius: 6px; max-width: 900px; width: 100%; }
+  button { margin-top: 12px; font: inherit; padding: 6px 16px; }
+</style>
+</head>
+<body>
+<svg id="row" viewBox="0 0 700 150"></svg>
+<button id="tumble">Tumble</button>
+<script>
+const BG = '#14161a', DIM = '#6d6b64';
+const BONE = [[60, 58, 54], [236, 232, 220]], TEAL = [[8, 80, 65], [159, 225, 203]];
+const phi = (1 + Math.sqrt(5)) / 2;
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const nrm = a => { const l = Math.hypot(...a); return [a[0] / l, a[1] / l, a[2] / l]; };
+
+// Vertices for each die; faces are found by brute-force convex hull.
+function solid(name) {
+  let v = [];
+  if (name === 'd4') v = [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]];
+  if (name === 'd6') for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) v.push([x, y, z]);
+  if (name === 'd8') v = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  if (name === 'd10') {
+    // Pentagonal trapezohedron: apex height chosen so each kite is planar.
+    const z0 = 0.13, h = z0 * (1 + Math.cos(Math.PI / 5)) / (1 - Math.cos(Math.PI / 5));
+    v = [[0, 0, h], [0, 0, -h]];
+    for (let k = 0; k < 10; k++) { const a = k * Math.PI / 5; v.push([Math.cos(a), Math.sin(a), k % 2 ? -z0 : z0]); }
+  }
+  if (name === 'd12') {
+    for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) v.push([x, y, z]);
+    const a = 1 / phi, b = phi;
+    for (const s of [-1, 1]) for (const t of [-1, 1]) { v.push([0, s * a, t * b]); v.push([s * a, t * b, 0]); v.push([s * b, 0, t * a]); }
+  }
+  if (name === 'd20') for (const s of [-1, 1]) for (const t of [-1, 1]) { v.push([0, s, t * phi]); v.push([s, t * phi, 0]); v.push([s * phi, 0, t]); }
+  const m = Math.max(...v.map(p => Math.hypot(...p)));
+  v = v.map(p => p.map(c => c / m));
+  const faces = [], seen = new Set(), E = 1e-6;
+  for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++) for (let k = j + 1; k < v.length; k++) {
+    let n = cross(sub(v[j], v[i]), sub(v[k], v[i]));
+    if (Math.hypot(...n) < E) continue;
+    n = nrm(n);
+    let d = dot(n, v[i]), pos = 0, neg = 0;
+    for (const p of v) { const s = dot(n, p) - d; if (s > E) pos++; else if (s < -E) neg++; }
+    if (pos && neg) continue;
+    if (pos) { n = n.map(c => -c); d = -d; }
+    const idx = v.map((p, q) => Math.abs(dot(n, p) - d) < 1e-5 ? q : -1).filter(q => q >= 0);
+    const key = idx.join(',');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const c = idx.reduce((a, q) => [a[0] + v[q][0] / idx.length, a[1] + v[q][1] / idx.length, a[2] + v[q][2] / idx.length], [0, 0, 0]);
+    const u = nrm(sub(v[idx[0]], c)), w = cross(n, u);
+    const ang = q => Math.atan2(dot(w, sub(v[q], c)), dot(u, sub(v[q], c)));
+    idx.sort((a, b) => ang(a) - ang(b));
+    faces.push({ idx, n, c });
+  }
+  return { v, faces };
+}
+const S = {};
+['d4', 'd6', 'd8', 'd10', 'd12', 'd20'].forEach(k => S[k] = solid(k));
+
+function rotAxis(a, t) {
+  a = nrm(a);
+  const c = Math.cos(t), s = Math.sin(t), C = 1 - c, [x, y, z] = a;
+  return [[c + x * x * C, x * y * C - z * s, x * z * C + y * s],
+          [y * x * C + z * s, c + y * y * C, y * z * C - x * s],
+          [z * x * C - y * s, z * y * C + x * s, c + z * z * C]];
+}
+const mul = (A, B) => A.map(r => [0, 1, 2].map(j => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
+const app = (M, p) => [dot(M[0], p), dot(M[1], p), dot(M[2], p)];
+function align(n, t) {
+  const ax = cross(n, t), s = Math.hypot(...ax), c = dot(n, t);
+  if (s < 1e-9) return rotAxis([1, 0, 0], c > 0 ? 0 : Math.PI);
+  return rotAxis(ax, Math.atan2(s, c));
+}
+const VIEW = nrm([0.22, 0.3, 0.93]), LIGHT = nrm([-0.45, 0.6, 0.66]);
+const pose = (name, spin) => mul(rotAxis(VIEW, spin), align(S[name].faces[0].n, VIEW));
+const shade = (p, t) => `rgb(${[0, 1, 2].map(i => Math.round(p[0][i] + (p[1][i] - p[0][i]) * t)).join(',')})`;
+
+function draw(name, cx, cy, R, M, pal, label) {
+  const { v, faces } = S[name];
+  const V = v.map(p => app(M, p));
+  let out = '', best = null;
+  const vis = faces.map(f => ({ f, n: app(M, f.n), z: app(M, f.c)[2] }))
+                   .filter(o => o.n[2] > 0.02).sort((a, b) => a.z - b.z);
+  for (const o of vis) {
+    const pts = o.f.idx.map(q => [cx + R * V[q][0], cy - R * V[q][1]]);
+    const lum = 0.28 + 0.72 * Math.max(0, dot(o.n, LIGHT));
+    out += `<polygon points="${pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')}" fill="${shade(pal, lum)}" stroke="${shade(pal, lum * 0.55)}" stroke-width="${Math.max(0.6, R * 0.025)}" stroke-linejoin="round"/>`;
+    if (!best || o.n[2] > best.n[2]) best = { ...o, pts, lum };
+  }
+  if (best && label !== '') {
+    const c = app(M, best.f.c), x = cx + R * c[0], y = cy - R * c[1];
+    let a = 0;
+    for (let i = 0; i < best.pts.length; i++) { const p = best.pts[i], q = best.pts[(i + 1) % best.pts.length]; a += p[0] * q[1] - q[0] * p[1]; }
+    a = Math.abs(a) / 2;
+    const size = Math.min(R * 0.62, Math.sqrt(a) * 0.62 * (String(label).length > 1 ? 0.85 : 1));
+    const tc = best.lum > 0.55 ? shade([[0, 0, 0], pal[0]], 0.4) : '#f4f2ea';
+    out += `<text x="${x.toFixed(1)}" y="${(y + size * 0.05).toFixed(1)}" fill="${tc}" font-size="${size.toFixed(1)}" font-weight="500" text-anchor="middle" dominant-baseline="central">${label}</text>`;
+  }
+  return out;
+}
+
+const ROW = [['d4', 55, '3', 0.95, 0.9], ['d6', 145, '4', 0.3, 1], ['d8', 235, '7', 0.5, 1],
+             ['d10', 325, '10', 0.2, 1.05], ['d12', 415, '11', 0.6, 1], ['d20', 505, '20', 0.15, 1]];
+let tumbling = null;
+function render(t) {
+  const tw = tumbling ? Math.min(1, (t - tumbling.t0) / 650) : 1, ease = Math.pow(1 - tw, 3);
+  const P = (name, s, i) => { const M = pose(name, s); return tumbling ? mul(rotAxis(tumbling.ax[i], ease * tumbling.amt[i]), M) : M; };
+  const L = (l, sides, i) => tw < 1 ? String(1 + ((Math.floor(t / 60) + i * 7) % sides)) : l;
+  let r = `<rect width="700" height="150" fill="${BG}"/>`;
+  ROW.forEach((d, i) => {
+    r += draw(d[0], d[1], 68, 34 * d[4], P(d[0], d[3], i), d[0] === 'd20' ? TEAL : BONE, L(d[2], +d[0].slice(1), i));
+    r += `<text x="${d[1]}" y="128" fill="${DIM}" font-size="11" text-anchor="middle">${d[0]}</text>`;
+  });
+  r += draw('d10', 578, 68, 26, P('d10', 0.2, 6), BONE, tw < 1 ? L('4', 10, 6) + '0' : '40');
+  r += draw('d10', 626, 68, 26, P('d10', -0.3, 7), BONE, L('7', 10, 7));
+  r += `<text x="602" y="128" fill="${DIM}" font-size="11" text-anchor="middle">d%</text>`;
+  document.getElementById('row').innerHTML = r;
+  if (tumbling && tw < 1) requestAnimationFrame(render); else tumbling = null;
+}
+document.getElementById('tumble').onclick = () => {
+  const ax = [], amt = [];
+  for (let i = 0; i < 8; i++) { ax.push([Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5]); amt.push(5 + Math.random() * 6); }
+  tumbling = { t0: performance.now(), ax, amt };
+  requestAnimationFrame(render);
+};
+render(performance.now());
+</script>
+</body>
+</html>

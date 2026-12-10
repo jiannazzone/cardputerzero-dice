@@ -24,6 +24,7 @@
 #define LV_USE_OS                          LV_OS_PTHREAD
 
 #define LV_DRAW_THREAD_STACK_SIZE          (64U * 1024U)
+#define LV_DRAW_SW_DRAW_UNIT_CNT           3     /* CM0 has 4 cores */
 
 /*====================
    DATA BINDING
@@ -58,7 +59,7 @@
 #define LV_USE_LINUX_FBDEV                 1
 #define LV_LINUX_FBDEV_RENDER_MODE         LV_DISPLAY_RENDER_MODE_PARTIAL
 #define LV_LINUX_FBDEV_BUFFER_COUNT        0
-#define LV_LINUX_FBDEV_BUFFER_SIZE         60
+#define LV_LINUX_FBDEV_BUFFER_SIZE         170   /* full screen: one render pass per frame */
 #define LV_LINUX_FBDEV_MMAP                1
 #define LV_DEF_REFR_PERIOD                 16
 
@@ -146,8 +147,9 @@
    PERFORMANCE
  *====================*/
 
-#define LV_USE_PERF_MONITOR                0
-#define LV_USE_SYSMON                      0
+#define LV_USE_PERF_MONITOR                1     /* hidden at start; P toggles it */
+#define LV_USE_PERF_MONITOR_POS            LV_ALIGN_TOP_LEFT
+#define LV_USE_SYSMON                      1
 
 /*====================
    EFFECTS

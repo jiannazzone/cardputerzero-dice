@@ -12,7 +12,14 @@ A D&D dice roller for the [M5Stack CardputerZero](https://docs.m5stack.com/en/Ca
 
 ## Status
 
-Early. Research and a hardware spike are done; the LVGL app is being built from M5's template.
+Working v0 with flat dice, tested on a full CardputerZero. Not yet tested on a Lite; presets,
+sound, and the 3D dice look are still to come.
+
+![Simulator screenshots](docs/screenshots/simulator-v0.png)
+
+**Controls:** tap `3`–`9` to add a die · hold a die key + `F`/`X` to add/remove · `Shift`+digit
+removes one · `A`/`D` advantage/disadvantage · `Enter`/`Space` or shake to roll · `Backspace`
+clear · `Tab` history · `E` entropy view · hold `Esc` to quit · `P` FPS overlay (device).
 
 | Path | What |
 |---|---|
@@ -20,7 +27,8 @@ Early. Research and a hardware spike are done; the LVGL app is being built from 
 | [`docs/DESIGN.md`](docs/DESIGN.md) | UX decisions: layout, controls, animation, v1 extras |
 | [`spike/`](spike/) | Headless hardware spike: model detection, IMU bench, key logger, entropy + dice CLI |
 | [`spike/FINDINGS.md`](spike/FINDINGS.md) | What the spike measured on a real device |
-| [`app/`](app/) | The LVGL app, starting from [CardputerZero/Template](https://github.com/CardputerZero/Template) (MIT) |
+| [`app/`](app/) | The LVGL app (C++, LVGL 9.5), built on [CardputerZero/Template](https://github.com/CardputerZero/Template) (MIT) |
+| [`docs/prototypes/dice-3d.html`](docs/prototypes/dice-3d.html) | Parked 3D dice prototype for the next iteration |
 
 ## Building
 
@@ -38,7 +46,15 @@ CP0_USER=<device-login> ./run.sh info     # or: imubench, shake, keys, dice, sel
 cd app
 cmake --preset darwin-arm64 -DCMAKE_FIND_FRAMEWORK=LAST   # avoids stale png.h from Mono.framework
 cmake --build --preset darwin-arm64-dbg
-./build/darwin-arm64/Debug/template_app
+./build/darwin-arm64/Debug/cardputer_dice    # hold ` to simulate shaking
+```
+
+**Device package** (Docker builds natively for arm64 on Apple Silicon; installs via apt over SSH):
+
+```sh
+cd app
+./build-device.sh                               # -> dist/Dice_<version>_rev1_arm64.deb
+CP0_USER=<device-login> ./install-device.sh     # then open "Dice" from the launcher
 ```
 
 ## License

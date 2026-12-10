@@ -1,0 +1,563 @@
+#include "dice_screen.h"
+
+#include "raw_keys.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace view {
+namespace {
+
+constexpr int kW = 320, kH = 170;
+constexpr int kTrayW = 256, kTrayH = 127;
+constexpr int kPanelX = 257, kPanelW = kW - kPanelX;
+constexpr int kLegendY = 143, kLegendH = kH - kLegendY;
+
+const lv_color_t BG = lv_color_hex(0x14161a);
+const lv_color_t LINE = lv_color_hex(0x2c2f36);
+const lv_color_t TXT = lv_color_hex(0xe8e6df);
+const lv_color_t MUTED = lv_color_hex(0x9a9890);
+const lv_color_t DIM = lv_color_hex(0x6d6b64);
+const lv_color_t PENDING = lv_color_hex(0x8a877e);
+const lv_color_t TEAL = lv_color_hex(0x5dcaa5);
+const lv_color_t TEAL_BG = lv_color_hex(0x085041);
+const lv_color_t TEAL_LIGHT = lv_color_hex(0x9fe1cb);
+const lv_color_t DROP = lv_color_hex(0x55534e);
+const lv_color_t GREEN = lv_color_hex(0x8fd16a);
+const lv_color_t RED = lv_color_hex(0xe5534b);
+const lv_color_t LIT_BG = lv_color_hex(0x1f2a24);
+const lv_color_t HELD_BG = lv_color_hex(0x2c4a3e);
+
+lv_obj_t* box(lv_obj_t* parent, int x, int y, int w, int h, lv_color_t bg, bool filled) {
+    lv_obj_t* o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(o, x, y);
+    lv_obj_set_size(o, w, h);
+    lv_obj_set_style_bg_color(o, bg, 0);
+    lv_obj_set_style_bg_opa(o, filled ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    return o;
+}
+
+lv_obj_t* label(lv_obj_t* parent, const lv_font_t* font, lv_color_t color, int x, int y, int w,
+                lv_text_align_t align, const char* text) {
+    lv_obj_t* l = lv_label_create(parent);
+    lv_obj_remove_style_all(l);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, color, 0);
+    lv_obj_set_style_text_align(l, align, 0);
+    lv_obj_set_pos(l, x, y);
+    if (w > 0) lv_obj_set_width(l, w);
+    lv_label_set_text(l, text);
+    return l;
+}
+
+const lv_font_t* font_for_radius(float r) {
+    if (r >= 21) return &lv_font_montserrat_20;
+    if (r >= 16) return &lv_font_montserrat_16;
+    if (r >= 12) return &lv_font_montserrat_12;
+    return &lv_font_montserrat_10;
+}
+
+// Unrotated outline for each die shape, as offsets from the centre in units of r.
+std::vector<lv_point_precise_t> outline(dice::Die d, float r, float angle) {
+    std::vector<std::pair<float, float>> p;
+    auto ring = [&](int n, float rad, float start_deg, float dy) {
+        for (int i = 0; i < n; ++i) {
+            const float a = (start_deg + i * 360.f / n) * float(M_PI) / 180.f;
+            p.push_back({rad * std::cos(a), rad * std::sin(a) + dy});
+        }
+    };
+    switch (d) {
+        case dice::Die::D4: ring(3, 1.2f, -90, 0.18f); break;
+        case dice::Die::D6: p = {{-0.86f, -0.86f}, {0.86f, -0.86f}, {0.86f, 0.86f}, {-0.86f, 0.86f}}; break;
+        case dice::Die::D8: p = {{0, -1.18f}, {1.0f, 0}, {0, 1.18f}, {-1.0f, 0}}; break;
+        case dice::Die::D10:
+        case dice::Die::D100: p = {{0, -1.22f}, {0.98f, 0.22f}, {0, 0.92f}, {-0.98f, 0.22f}}; break;
+        case dice::Die::D12: ring(5, 1.1f, -90, 0.04f); break;
+        case dice::Die::D20: ring(6, 1.12f, -90, 0); break;
+    }
+    const float c = std::cos(angle), s = std::sin(angle);
+    std::vector<lv_point_precise_t> out;
+    for (auto& q : p) {
+        const float x = q.first * r, y = q.second * r;
+        out.push_back({static_cast<lv_value_precise_t>(x * c - y * s), static_cast<lv_value_precise_t>(x * s + y * c)});
+    }
+    return out;
+}
+
+// Extra facet strokes that tell similar silhouettes apart: the d10's lower "V" of adjacent faces.
+std::vector<std::pair<lv_point_precise_t, lv_point_precise_t>> facets(dice::Die d, float r, float angle) {
+    std::vector<std::pair<lv_point_precise_t, lv_point_precise_t>> out;
+    if (d != dice::Die::D10 && d != dice::Die::D100) return out;
+    const float c = std::cos(angle), s = std::sin(angle);
+    auto rot = [&](float x, float y) {
+        return lv_point_precise_t{static_cast<lv_value_precise_t>((x * c - y * s) * r),
+                                  static_cast<lv_value_precise_t>((x * s + y * c) * r)};
+    };
+    out.push_back({rot(-0.98f, 0.22f), rot(0, 0.58f)});
+    out.push_back({rot(0.98f, 0.22f), rot(0, 0.58f)});
+    out.push_back({rot(0, 0.58f), rot(0, 0.92f)});
+    return out;
+}
+
+float label_dy(dice::Die d) {
+    switch (d) {
+        case dice::Die::D4: return 0.32f;
+        case dice::Die::D10:
+        case dice::Die::D100: return -0.24f;
+        default: return 0.f;
+    }
+}
+
+void set_opa_cb(void* obj, int32_t v) { lv_obj_set_style_opa(static_cast<lv_obj_t*>(obj), v, 0); }
+
+}  // namespace
+
+DiceScreen::DiceScreen(app::DiceController& controller) : c_(controller) {
+    root_ = lv_screen_active();
+    lv_obj_remove_flag(root_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_color(root_, BG, 0);
+    lv_obj_set_style_bg_opa(root_, LV_OPA_COVER, 0);
+
+    tray_ = box(root_, 0, 0, kTrayW, kTrayH, BG, false);
+    lv_obj_add_event_cb(tray_, tray_draw_cb, LV_EVENT_DRAW_MAIN, this);
+
+    line_ = label(root_, &lv_font_montserrat_12, MUTED, 4, 127, kTrayW - 8, LV_TEXT_ALIGN_LEFT, "");
+    lv_label_set_long_mode(line_, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(line_, 15);
+
+    box(root_, kTrayW, 0, 1, kLegendY - 1, LINE, true);
+    box(root_, 0, kLegendY - 1, kW, 1, LINE, true);
+
+    formula_ = label(root_, &lv_font_montserrat_10, MUTED, kPanelX + 1, 8, kPanelW - 2, LV_TEXT_ALIGN_CENTER, "");
+    lv_label_set_long_mode(formula_, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(formula_, 36);
+    total_ = label(root_, &lv_font_montserrat_28, TXT, kPanelX, 52, kPanelW, LV_TEXT_ALIGN_CENTER, "");
+    badge_ = label(root_, &lv_font_montserrat_10, TEAL_LIGHT, kPanelX + 10, 96, kPanelW - 20, LV_TEXT_ALIGN_CENTER, "ADV");
+    lv_obj_set_style_bg_color(badge_, TEAL_BG, 0);
+    lv_obj_set_style_bg_opa(badge_, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(badge_, 3, 0);
+    lv_obj_set_style_pad_ver(badge_, 2, 0);
+    roll_hint_ = label(root_, &lv_font_montserrat_10, DIM, kPanelX, 124, kPanelW, LV_TEXT_ALIGN_CENTER, "");
+
+    for (int i = 0; i < dice::kDieKinds; ++i) {
+        const int x0 = i * kW / dice::kDieKinds, x1 = (i + 1) * kW / dice::kDieKinds;
+        cells_[i] = box(root_, x0, kLegendY, x1 - x0, kLegendH, BG, true);
+        if (i < dice::kDieKinds - 1) {
+            lv_obj_set_style_border_color(cells_[i], LINE, 0);
+            lv_obj_set_style_border_width(cells_[i], 1, 0);
+            lv_obj_set_style_border_side(cells_[i], LV_BORDER_SIDE_RIGHT, 0);
+        }
+        cell_names_[i] = label(cells_[i], &lv_font_montserrat_12, TXT, 0, 2, x1 - x0, LV_TEXT_ALIGN_CENTER,
+                               dice::name(dice::die_at(i)));
+        cell_keys_[i] = label(cells_[i], &lv_font_montserrat_10, DIM, 0, 15, x1 - x0, LV_TEXT_ALIGN_CENTER, "");
+    }
+
+    flash_ = box(lv_layer_top(), 0, 0, kW, kH, BG, false);
+    lv_obj_set_style_border_width(flash_, 3, 0);
+    lv_obj_add_flag(flash_, LV_OBJ_FLAG_HIDDEN);
+
+    timer_ = lv_timer_create(tick_cb, 16, this);
+    rebuild();
+}
+
+DiceScreen::~DiceScreen() {
+    if (timer_) lv_timer_delete(timer_);
+}
+
+void DiceScreen::tick_cb(lv_timer_t* t) { static_cast<DiceScreen*>(lv_timer_get_user_data(t))->tick(); }
+
+void DiceScreen::tray_draw_cb(lv_event_t* e) {
+    auto* self = static_cast<DiceScreen*>(lv_event_get_user_data(e));
+    self->draw_tray(lv_event_get_layer(e));
+}
+
+uint32_t DiceScreen::vrand(uint32_t n) {
+    if (!vrng_) vrng_ = std::make_unique<dice::ChaChaRng>(c_.anim_seed());
+    return vrng_->roll(n) - 1;
+}
+
+void DiceScreen::tick() {
+    platform::keys::Event ev;
+    while (platform::keys::poll(ev)) c_.handle_key(ev);
+    c_.update(platform::keys::now_us());
+    const uint32_t now = lv_tick_get();
+
+    const bool shaking = c_.shaking();
+    if (shaking && !was_shaking_) {
+        // Fresh visual randomness for this shake (still no libc RNG).
+        dice::Blake2s h;
+        h.update(c_.anim_seed().data(), 32);
+        ++vrng_counter_;
+        h.update(&vrng_counter_, sizeof vrng_counter_);
+        vrng_ = std::make_unique<dice::ChaChaRng>(h.finalize());
+        if (c_.result_matches_pool()) {  // show the pool as "unrolled" while shaking
+            for (auto& v : vdice_) v.flicker = "?";
+        }
+    }
+
+    const bool new_roll = c_.take_new_roll();
+    if (new_roll) {
+        build_vdice();
+        layout_vdice();
+        vrng_ = std::make_unique<dice::ChaChaRng>(c_.anim_seed());
+        // After a shake the numbers are already spinning, so land a little sooner.
+        start_tumble(was_shaking_ ? 600 : 900, was_shaking_);
+        pending_flash_ = c_.result() && (c_.result()->any_nat20() || c_.result()->any_nat1());
+        seen_version_ = 0;  // force panel refresh below
+    }
+    was_shaking_ = shaking;
+
+    if (c_.version() != seen_version_) {
+#if LV_USE_PERF_MONITOR
+        if (c_.perf_overlay() != perf_shown_) {
+            perf_shown_ = c_.perf_overlay();
+            if (perf_shown_) lv_sysmon_show_performance(nullptr);
+            else lv_sysmon_hide_performance(nullptr);
+        }
+#endif
+        if (!new_roll && !tumbling_) {
+            build_vdice();
+            layout_vdice();
+        }
+        update_panel();
+        update_legend();
+        update_overlay();
+        lv_obj_invalidate(tray_);
+        seen_version_ = c_.version();
+    }
+
+    if (tumbling_ || shaking) {
+        animate(now);
+        lv_obj_invalidate(tray_);
+    }
+}
+
+void DiceScreen::rebuild() {
+    build_vdice();
+    layout_vdice();
+    update_panel();
+    update_legend();
+    update_overlay();
+    lv_obj_invalidate(tray_);
+    seen_version_ = c_.version();
+}
+
+void DiceScreen::build_vdice() {
+    vdice_.clear();
+    const auto& pool = c_.pool();
+    if (c_.result_matches_pool()) {
+        const bool adv = pool.adv != dice::Advantage::None;
+        for (const auto& d : c_.result()->dice) {
+            if (d.die == dice::Die::D100) {
+                vdice_.push_back({dice::Die::D100, d.tens_text(), Look::Normal, 10});
+                vdice_.push_back({dice::Die::D10, d.ones_text(), Look::Normal, 10});
+                continue;
+            }
+            Look look = Look::Normal;
+            if (d.die == dice::Die::D20) {
+                if (d.dropped) look = Look::Dropped;
+                else if (d.nat20) look = Look::Nat20;
+                else if (d.nat1) look = Look::Nat1;
+                else if (adv) look = Look::Kept;
+            }
+            vdice_.push_back({d.die, std::to_string(d.value), look, dice::sides(d.die)});
+        }
+    } else {
+        for (int i = 0; i < dice::kDieKinds; ++i) {
+            const dice::Die d = dice::die_at(i);
+            for (int n = 0; n < pool.counts[i]; ++n) {
+                if (d == dice::Die::D100) {
+                    vdice_.push_back({dice::Die::D100, "", Look::Pending, 10});
+                    vdice_.push_back({dice::Die::D10, "", Look::Pending, 10});
+                } else if (d == dice::Die::D20 && pool.adv != dice::Advantage::None) {
+                    vdice_.push_back({d, "", Look::Pending, 20});
+                    vdice_.push_back({d, "", Look::Pending, 20});
+                } else {
+                    vdice_.push_back({d, "", Look::Pending, dice::sides(d)});
+                }
+            }
+        }
+    }
+}
+
+void DiceScreen::layout_vdice() {
+    // A slot holds one die, or a d% pair (tens + ones d10s side by side, kept together).
+    std::vector<std::pair<int, int>> slots;  // first index, die count (1 or 2)
+    for (int i = 0; i < static_cast<int>(vdice_.size());) {
+        const bool pair = vdice_[i].shape == dice::Die::D100 && i + 1 < static_cast<int>(vdice_.size());
+        slots.push_back({i, pair ? 2 : 1});
+        i += pair ? 2 : 1;
+    }
+    const int n = static_cast<int>(slots.size());
+    if (!n) return;
+    float r = 24, cell = 0;
+    int cols = 1, rows = 1;
+    for (; r >= 7; r -= 1) {
+        cell = r * 2.5f;
+        cols = std::max(1, int((kTrayW - 8) / cell));
+        rows = std::max(1, int((kTrayH - 6) / cell));
+        if (cols * rows >= n) break;
+    }
+    int count = std::min(n, cols * rows);
+    if (count < n) {  // too many to draw; the breakdown line still lists everything
+        vdice_.resize(slots[count].first);
+        slots.resize(count);
+    }
+    const int rows_used = (count + cols - 1) / cols;
+    const float y0 = (kTrayH - rows_used * cell) / 2 + cell / 2;
+    // Deterministic small tilt per position so the tray looks tossed, not gridded.
+    static const float kTilt[] = {-0.18f, 0.11f, -0.05f, 0.2f, -0.13f, 0.07f, 0.16f, -0.09f, 0.02f};
+    for (int s = 0; s < count; ++s) {
+        const int row = s / cols, col = s % cols;
+        const int in_row = std::min(cols, count - row * cols);
+        const float x0 = (kTrayW - in_row * cell) / 2 + cell / 2;
+        const float sx = x0 + col * cell + ((row % 2) ? cell * 0.08f : -cell * 0.08f);
+        const float sy = y0 + row * cell;
+        const auto [first, len] = slots[s];
+        for (int j = 0; j < len; ++j) {
+            auto& v = vdice_[first + j];
+            if (len == 2) {
+                v.r = r * 0.62f;
+                v.x = sx + (j ? 1.f : -1.f) * v.r * 1.02f;
+            } else {
+                v.r = r;
+                v.x = sx;
+            }
+            v.y = sy;
+            v.rest_angle = kTilt[(first + j) % 9] * (len == 2 ? 0.5f : 1.f);
+            v.ra = v.rest_angle;
+            v.rx = v.x;
+            v.ry = v.y;
+        }
+    }
+}
+
+void DiceScreen::start_tumble(uint32_t duration_ms, bool /*from_current*/) {
+    // Flat dice don't move: the numbers on their faces spin like a slot machine, slow down,
+    // and land. (Movement and physics are reserved for the 3D look.)
+    for (auto& v : vdice_) v.flicker = std::to_string(1 + vrand(v.sides_for_flicker));
+    tumbling_ = true;
+    tumble_start_ms_ = last_flicker_ms_ = lv_tick_get();
+    tumble_ms_ = duration_ms;
+    update_panel();
+}
+
+void DiceScreen::animate(uint32_t now) {
+    if (tumbling_) {
+        const float p = std::min(1.f, float(now - tumble_start_ms_) / float(tumble_ms_));
+        // Number changes every 45 ms at first, slowing to ~220 ms just before landing.
+        const uint32_t interval = 45 + uint32_t(175.f * p * p);
+        if (now - last_flicker_ms_ >= interval) {
+            last_flicker_ms_ = now;
+            for (auto& v : vdice_) v.flicker = std::to_string(1 + vrand(v.sides_for_flicker));
+        }
+        if (p >= 1.f) {
+            tumbling_ = false;
+            for (auto& v : vdice_) v.flicker.clear();
+            update_panel();
+            if (pending_flash_) {
+                pending_flash_ = false;
+                flash(c_.result() && c_.result()->any_nat20());
+            }
+        }
+        return;
+    }
+    // Shaking: numbers keep spinning fast until the device settles and the roll lands.
+    if (now - last_flicker_ms_ >= 45) {
+        last_flicker_ms_ = now;
+        for (auto& v : vdice_) v.flicker = std::to_string(1 + vrand(v.sides_for_flicker));
+    }
+    update_panel();
+}
+
+void DiceScreen::draw_tray(lv_layer_t* layer) {
+    lv_area_t a;
+    lv_obj_get_coords(tray_, &a);
+    const bool animating = tumbling_ || c_.shaking();
+    for (const auto& v : vdice_) {
+        lv_color_t stroke = TXT, text = TXT;
+        bool fill = false;
+        switch (v.look) {
+            case Look::Pending: stroke = PENDING; text = TXT; break;
+            case Look::Normal: break;
+            case Look::Kept: stroke = TEAL; text = TEAL; break;
+            case Look::Dropped: stroke = DROP; text = DROP; break;
+            case Look::Nat20: stroke = GREEN; text = GREEN; fill = true; break;
+            case Look::Nat1: stroke = RED; text = RED; fill = true; break;
+        }
+        if (animating && v.look != Look::Dropped) stroke = TXT, text = TXT, fill = false;
+        const float cx = a.x1 + v.rx, cy = a.y1 + v.ry;
+        auto pts = outline(v.shape, v.r, v.ra);
+        if (fill) {
+            lv_draw_triangle_dsc_t t;
+            lv_draw_triangle_dsc_init(&t);
+            t.color = stroke;
+            t.opa = LV_OPA_20;
+            for (size_t i = 1; i + 1 < pts.size(); ++i) {
+                t.p[0] = {cx + pts[0].x, cy + pts[0].y};
+                t.p[1] = {cx + pts[i].x, cy + pts[i].y};
+                t.p[2] = {cx + pts[i + 1].x, cy + pts[i + 1].y};
+                lv_draw_triangle(layer, &t);
+            }
+        }
+        lv_draw_line_dsc_t ld;
+        lv_draw_line_dsc_init(&ld);
+        ld.color = stroke;
+        ld.width = v.r >= 12 ? 2 : 1;
+        ld.round_start = 1;
+        ld.round_end = 1;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            const auto& p = pts[i];
+            const auto& q = pts[(i + 1) % pts.size()];
+            ld.p1 = {cx + p.x, cy + p.y};
+            ld.p2 = {cx + q.x, cy + q.y};
+            lv_draw_line(layer, &ld);
+        }
+        for (const auto& f : facets(v.shape, v.r, v.ra)) {
+            ld.p1 = {cx + f.first.x, cy + f.first.y};
+            ld.p2 = {cx + f.second.x, cy + f.second.y};
+            lv_draw_line(layer, &ld);
+        }
+        const std::string& s = !v.flicker.empty() ? v.flicker : v.text;
+        if (s.empty()) continue;
+        const lv_font_t* font = font_for_radius(v.r);
+        lv_draw_label_dsc_t td;
+        lv_draw_label_dsc_init(&td);
+        td.font = font;
+        td.color = text;
+        td.text = s.c_str();
+        td.text_local = 1;
+        td.align = LV_TEXT_ALIGN_CENTER;
+        const int h = lv_font_get_line_height(font);
+        const int ty = int(cy + label_dy(v.shape) * v.r - h / 2.f);
+        lv_area_t ta = {int(cx - v.r), ty, int(cx + v.r), ty + h};
+        lv_draw_label(layer, &td, &ta);
+    }
+}
+
+void DiceScreen::update_panel() {
+    const auto& pool = c_.pool();
+    const bool animating = tumbling_ || c_.shaking();
+    // One die group per line ("3d6" / "+d8" / "+d20") so the narrow panel never breaks mid-token.
+    std::string formula = pool.formula();
+    for (size_t i = 1; i < formula.size(); ++i) {
+        if (formula[i] == '+') formula.insert(i++, "\n");
+    }
+    lv_label_set_text(formula_, pool.empty() ? "no dice" : formula.c_str());
+
+    std::string total;
+    if (animating) total = "...";
+    else if (c_.result_matches_pool()) total = std::to_string(c_.result()->total);
+    else if (!pool.empty()) total = "-";
+    const lv_font_t* f = total.size() <= 2 ? &lv_font_montserrat_28
+                         : total.size() == 3 ? &lv_font_montserrat_24 : &lv_font_montserrat_18;
+    lv_obj_set_style_text_font(total_, f, 0);
+    lv_obj_set_style_text_color(total_, c_.result_matches_pool() && !animating ? TXT : MUTED, 0);
+    lv_label_set_text(total_, total.c_str());
+
+    if (pool.adv == dice::Advantage::None) {
+        lv_obj_add_flag(badge_, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_remove_flag(badge_, LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text(badge_, pool.adv == dice::Advantage::Advantage ? "ADV" : "DIS");
+    }
+    lv_label_set_text(roll_hint_, c_.has_imu() ? "Enter/shake" : "Enter");
+
+    std::string line;
+    lv_color_t line_color = MUTED;
+    if (!c_.hint().empty()) {
+        line = c_.hint();
+        line_color = TXT;
+    } else if (animating) {
+        line = "Rolling...";
+    } else if (c_.result_matches_pool()) {
+        line = c_.result()->breakdown();
+        line_color = TXT;
+    } else if (pool.empty()) {
+        line = "3-9 add   A/D adv   Tab history";
+    } else {
+        line = c_.has_imu() ? "Enter or shake to roll" : "Enter to roll";
+    }
+    lv_obj_set_style_text_color(line_, line_color, 0);
+    lv_label_set_text(line_, line.c_str());
+}
+
+void DiceScreen::update_legend() {
+    const auto& pool = c_.pool();
+    for (int i = 0; i < dice::kDieKinds; ++i) {
+        const int n = pool.counts[i];
+        const bool held = c_.held_die() == i;
+        lv_obj_set_style_bg_color(cells_[i], held ? HELD_BG : n ? LIT_BG : BG, 0);
+        lv_obj_set_style_text_color(cell_names_[i], n || held ? TEAL : TXT, 0);
+        char buf[16];
+        if (n) std::snprintf(buf, sizeof buf, "%d  x%d", i + 3, n);
+        else std::snprintf(buf, sizeof buf, "%d", i + 3);
+        lv_label_set_text(cell_keys_[i], buf);
+    }
+}
+
+void DiceScreen::update_overlay() {
+    if (overlay_) {
+        lv_obj_delete(overlay_);
+        overlay_ = nullptr;
+    }
+    if (c_.overlay() == app::DiceController::Overlay::None) return;
+
+    overlay_ = box(root_, 0, 0, kW, kLegendY - 1, BG, true);
+    if (c_.overlay() == app::DiceController::Overlay::History) {
+        label(overlay_, &lv_font_montserrat_12, MUTED, 8, 4, 0, LV_TEXT_ALIGN_LEFT, "History");
+        label(overlay_, &lv_font_montserrat_10, DIM, 200, 6, 112, LV_TEXT_ALIGN_RIGHT, "Tab / Esc to close");
+        const auto& items = c_.history().items();
+        if (items.empty()) {
+            label(overlay_, &lv_font_montserrat_12, TXT, 8, 30, 300, LV_TEXT_ALIGN_LEFT, "No rolls yet.");
+            return;
+        }
+        int y = 22;
+        for (size_t i = 0; i < items.size() && y + 22 <= kLegendY - 1; ++i, y += 23) {
+            const auto& r = items[i];
+            const lv_color_t tc = r.any_nat20() ? GREEN : r.any_nat1() ? RED : TXT;
+            label(overlay_, &lv_font_montserrat_16, tc, 8, y + 2, 40, LV_TEXT_ALIGN_RIGHT, std::to_string(r.total).c_str());
+            std::string head = "#" + std::to_string(r.id) + "  " + r.pool.formula();
+            if (r.pool.adv == dice::Advantage::Advantage) head += "  ADV";
+            if (r.pool.adv == dice::Advantage::Disadvantage) head += "  DIS";
+            auto* h = label(overlay_, &lv_font_montserrat_10, MUTED, 58, y, 256, LV_TEXT_ALIGN_LEFT, head.c_str());
+            lv_label_set_long_mode(h, LV_LABEL_LONG_MODE_DOTS);
+            auto* b = label(overlay_, &lv_font_montserrat_10, TXT, 58, y + 11, 256, LV_TEXT_ALIGN_LEFT, r.breakdown().c_str());
+            lv_label_set_long_mode(b, LV_LABEL_LONG_MODE_DOTS);
+            lv_obj_set_height(b, 12);
+        }
+        return;
+    }
+    // Entropy view
+    const auto& res = c_.result();
+    std::string title = res ? "Entropy for roll #" + std::to_string(res->id) : std::string("Entropy");
+    label(overlay_, &lv_font_montserrat_12, MUTED, 8, 4, 0, LV_TEXT_ALIGN_LEFT, title.c_str());
+    label(overlay_, &lv_font_montserrat_10, DIM, 200, 6, 112, LV_TEXT_ALIGN_RIGHT, "E / Esc to close");
+    std::string body;
+    if (res) body = "Fed by: " + (res->sources.empty() ? std::string("clock only") : res->sources) + "\n\n";
+    else body = "Roll once to see what fed it.\n\n";
+    body += std::string("IMU: ") + (c_.has_imu() ? "BMI270 (shake adds motion noise)" : "none on this model") + "\n";
+    body += "Samples -> BLAKE2s pool -> ChaCha20 -> unbiased dice.\nNo rand(), no /dev/urandom.";
+    auto* l = label(overlay_, &lv_font_montserrat_12, TXT, 8, 24, 304, LV_TEXT_ALIGN_LEFT, body.c_str());
+    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+}
+
+void DiceScreen::flash(bool good) {
+    lv_obj_set_style_border_color(flash_, good ? GREEN : RED, 0);
+    lv_obj_remove_flag(flash_, LV_OBJ_FLAG_HIDDEN);
+    lv_anim_t anim;
+    lv_anim_init(&anim);
+    lv_anim_set_var(&anim, flash_);
+    lv_anim_set_values(&anim, LV_OPA_COVER, LV_OPA_TRANSP);
+    lv_anim_set_duration(&anim, 700);
+    lv_anim_set_exec_cb(&anim, set_opa_cb);
+    lv_anim_set_completed_cb(&anim, [](lv_anim_t* a) {
+        lv_obj_add_flag(static_cast<lv_obj_t*>(a->var), LV_OBJ_FLAG_HIDDEN);
+    });
+    lv_anim_start(&anim);
+}
+
+}  // namespace view
