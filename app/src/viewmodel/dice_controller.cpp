@@ -1,5 +1,8 @@
 #include "dice_controller.h"
 
+#include "audio.h"
+#include "system_volume.h"
+
 #include <algorithm>
 #include <cctype>
 
@@ -39,8 +42,10 @@ std::string trim(std::string s) {
 }
 }  // namespace
 
-DiceController::DiceController(platform::Entropy& entropy, dice::PresetStore& presets)
-    : entropy_(entropy), presets_(presets) {}
+DiceController::DiceController(platform::Entropy& entropy, dice::PresetStore& presets, dice::Settings& settings)
+    : entropy_(entropy), presets_(presets), settings_(settings) {
+    platform::audio::set_muted(!settings_.sound);
+}
 
 void DiceController::set_hint(const std::string& text, uint64_t now_us, uint64_t ttl_us) {
     hint_ = text;
@@ -68,6 +73,10 @@ void DiceController::handle_key(const k::Event& ev) {
         return;
     }
     if (ev.code == k::kSym || ev.code == k::kFn) return;
+    if (ev.code == k::kVolumeUp || ev.code == k::kVolumeDown) {
+        if (ev.pressed) platform::volume::step(ev.code == k::kVolumeUp ? 5 : -5);
+        return;
+    }
 
     if (ev.code == k::kEsc) {
         if (ev.pressed) {
@@ -119,7 +128,7 @@ void DiceController::handle_key(const k::Event& ev) {
             held_chorded_ = false;
             touch();
         } else if (held_die_ == die) {
-            if (!held_chorded_) pool_.change(dice::die_at(die), +1);
+            if (!held_chorded_ && pool_.change(dice::die_at(die), +1)) ++clicks_;
             held_die_ = -1;
             touch();
         }
@@ -133,7 +142,7 @@ void DiceController::handle_main_key(uint16_t code, uint64_t now) {
         case k::kF:
         case k::kUp:
             if (held_die_ >= 0) {
-                pool_.change(dice::die_at(held_die_), +1);
+                if (pool_.change(dice::die_at(held_die_), +1)) ++clicks_;
                 held_chorded_ = true;
                 touch();
             }
@@ -141,7 +150,7 @@ void DiceController::handle_main_key(uint16_t code, uint64_t now) {
         case k::kX:
         case k::kDown:
             if (held_die_ >= 0) {
-                pool_.change(dice::die_at(held_die_), -1);
+                if (pool_.change(dice::die_at(held_die_), -1)) ++clicks_;
                 held_chorded_ = true;
                 touch();
             }
@@ -182,6 +191,21 @@ void DiceController::handle_main_key(uint16_t code, uint64_t now) {
             perf_ = !perf_;
             touch();
             break;
+        case k::kF1:
+        case k::kF2: {
+            const int v = code == k::kF1 ? 1 : 20;
+            force_d20_ = force_d20_ == v ? 0 : v;  // press again to cancel
+            set_hint(force_d20_ ? "DEBUG: next d20 lands on " + std::to_string(v) : "DEBUG: off", now,
+                     force_d20_ ? 0 : 1500000);
+            break;
+        }
+        case k::kV:
+            settings_.sound = !settings_.sound;
+            platform::audio::set_muted(!settings_.sound);
+            settings_.save();
+            if (settings_.sound) ++clicks_;  // audible confirmation
+            set_hint(settings_.sound ? "Sound on" : "Sound off", now);
+            break;
         default:
             break;
     }
@@ -204,6 +228,7 @@ void DiceController::handle_name_key(uint16_t code, uint64_t now) {
         return;
     }
     if (code == k::kBackspace) {
+        ++clicks_;
         if (name_pristine_) name_.clear();
         else if (!name_.empty()) name_.pop_back();
         name_pristine_ = false;
@@ -216,7 +241,10 @@ void DiceController::handle_name_key(uint16_t code, uint64_t now) {
         name_.clear();
         name_pristine_ = false;
     }
-    if (name_.size() < dice::PresetStore::kMaxNameLength) name_ += c;
+    if (name_.size() < dice::PresetStore::kMaxNameLength) {
+        name_ += c;
+        ++clicks_;
+    }
     touch();
 }
 
@@ -227,11 +255,17 @@ void DiceController::handle_presets_key(uint16_t code, uint64_t now) {
     switch (code) {
         case k::kF:
         case k::kUp:
-            if (n) preset_sel_ = (preset_sel_ + n - 1) % n;
+            if (n) {
+                preset_sel_ = (preset_sel_ + n - 1) % n;
+                ++clicks_;
+            }
             break;
         case k::kX:
         case k::kDown:
-            if (n) preset_sel_ = (preset_sel_ + 1) % n;
+            if (n) {
+                preset_sel_ = (preset_sel_ + 1) % n;
+                ++clicks_;
+            }
             break;
         case k::kEnter:
             if (n) {
@@ -270,9 +304,15 @@ void DiceController::roll_now() {
     std::string sources;
     const auto seed = entropy_.draw(sources);
     dice::ChaChaRng rng(seed);
-    dice::RollResult r = dice::roll(pool_, rng);
+    dice::RollResult r = dice::roll(pool_, rng, force_d20_);
     r.id = ++roll_counter_;
     r.sources = sources;
+    if (force_d20_) {
+        r.sources += (r.sources.empty() ? "" : ", ") + std::string("FORCED nat ") + std::to_string(force_d20_) + " (debug)";
+        force_d20_ = 0;
+        hint_.clear();
+        hint_until_us_ = 0;
+    }
     const char tag[] = "anim";
     dice::Blake2s h;
     h.update(seed.data(), seed.size());
@@ -293,6 +333,10 @@ void DiceController::update(uint64_t now_us) {
         hint_.clear();
         hint_until_us_ = 0;
         touch();
+    }
+    if (int pct = 0; platform::volume::take_report(pct)) {
+        set_hint("Volume " + std::to_string(pct) + "%", now_us);
+        ++clicks_;  // let the user hear the new level
     }
     if (entropy_.take_shake_roll() && !pool_.empty() && overlay_ == Overlay::None) {
         roll_now();

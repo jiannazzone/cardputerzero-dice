@@ -10,7 +10,9 @@
 #include "dice_screen.h"
 #include "entropy.h"
 #include "logger.h"
+#include "audio.h"
 #include "presets.h"
+#include "settings.h"
 #include "raw_keys.h"
 #include "theme.h"
 
@@ -89,7 +91,7 @@ private:
         static const std::map<std::string, uint16_t> m = {
             {"1", k::k1}, {"2", k::k2}, {"3", k::k3}, {"4", k::k4}, {"5", k::k5}, {"6", k::k6},
             {"7", k::k7}, {"8", k::k8}, {"9", k::k9}, {"0", k::k0}, {"a", k::kA}, {"d", k::kD},
-            {"e", k::kE}, {"p", k::kP}, {"f", k::kF}, {"x", k::kX}, {"ret", k::kEnter}, {"spc", k::kSpace},
+            {"e", k::kE}, {"p", k::kP}, {"f1", k::kF1}, {"f2", k::kF2}, {"volup", k::kVolumeUp}, {"voldown", k::kVolumeDown}, {"f", k::kF}, {"x", k::kX}, {"ret", k::kEnter}, {"spc", k::kSpace},
             {"bksp", k::kBackspace}, {"tab", k::kTab}, {"esc", k::kEsc}, {"shift", k::kLeftShift},
             {"shake", k::kSimShake}};
         auto it = m.find(n);
@@ -166,7 +168,9 @@ int Application::run() {
     dice::PresetStore presets;
     presets.load();
     LOG_INFO("presets: {} from {}", presets.items().size(), dice::PresetStore::default_path());
-    DiceController controller(entropy, presets);
+    dice::Settings settings = dice::Settings::load();
+    LOG_INFO("audio: {}", platform::audio::init() ? "on" : "unavailable");
+    DiceController controller(entropy, presets, settings);
     view::DiceScreen screen(controller);
 #if USE_DESKTOP
     Script script(std::getenv("DICE_SCRIPT"));
@@ -181,6 +185,7 @@ int Application::run() {
         lv_delay_ms(5);
     }
     entropy.stop();
+    platform::audio::shutdown();
     return 0;
 }
 

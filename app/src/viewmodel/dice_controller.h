@@ -7,8 +7,10 @@
 //   Enter / Space       roll          shake (IMU) rolls too
 //   Backspace           clear dice
 //   S save preset   L presets   Tab history   E entropy   M help
+//   V                   sound on/off (saved)    Fn+S / Fn+D  speaker volume
 //   Esc                 close a page; hold to quit
 //   P                   toggle the FPS/CPU overlay (device builds)
+//   Fn+1 / Fn+2         debug: next roll's d20s land on 1 / 20 (one shot, not on the help page)
 // Pages are modal: while one is open, keys act on that page only.
 #pragma once
 
@@ -16,6 +18,7 @@
 #include "entropy.h"
 #include "presets.h"
 #include "raw_keys.h"
+#include "settings.h"
 
 #include <cstdint>
 #include <optional>
@@ -27,7 +30,7 @@ class DiceController {
 public:
     enum class Overlay { None, History, Entropy, Help, Presets, SaveName };
 
-    DiceController(platform::Entropy& entropy, dice::PresetStore& presets);
+    DiceController(platform::Entropy& entropy, dice::PresetStore& presets, dice::Settings& settings);
 
     void handle_key(const platform::keys::Event& ev);
     void update(uint64_t now_us);  // long-press Esc, shake-to-roll, hint expiry
@@ -42,6 +45,9 @@ public:
     const std::string& hint() const { return hint_; }
     bool quit_requested() const { return quit_; }
     bool perf_overlay() const { return perf_; }
+    bool sound_on() const { return settings_.sound; }
+    // Number of key-click sounds owed since the last call (dice added/removed, list moves, typing).
+    int take_clicks() { int c = clicks_; clicks_ = 0; return c; }
     bool has_imu() const { return entropy_.has_imu(); }
     bool shaking() const { return entropy_.shaking() && !pool_.empty() && overlay_ == Overlay::None; }
     float shake_energy() const { return entropy_.shake_energy(); }
@@ -70,6 +76,9 @@ private:
 
     platform::Entropy& entropy_;
     dice::PresetStore& presets_;
+    dice::Settings& settings_;
+    int clicks_ = 0;
+    int force_d20_ = 0;  // debug: 0, 1 or 20 for the next roll
     dice::Pool pool_;
     std::optional<dice::RollResult> result_;
     dice::History history_;

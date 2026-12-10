@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(cardputer_dice VERSION 0.2.3 LANGUAGES C CXX)
+project(cardputer_dice VERSION 0.3.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -424,10 +424,20 @@ target_compile_definitions(${PROJECT_NAME}_platform
         APP_DRM_CONNECTOR_ID=${APP_DRM_CONNECTOR_ID}
 )
 
+target_include_directories(${PROJECT_NAME}_platform
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/miniaudio"
+)
+find_package(Threads REQUIRED)
 target_link_libraries(${PROJECT_NAME}_platform
     PUBLIC
         lvgl
+        Threads::Threads
+        ${CMAKE_DL_LIBS}  # miniaudio loads PulseAudio/ALSA (or CoreAudio) at run time
 )
+if(NOT APPLE)
+    target_link_libraries(${PROJECT_NAME}_platform PUBLIC m)
+endif()
 
 # ====================================================
 # Model sources

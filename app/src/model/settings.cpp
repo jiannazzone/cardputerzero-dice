@@ -1,0 +1,30 @@
+#include "settings.h"
+
+#include "config_files.h"
+
+#include <fstream>
+
+namespace dice {
+
+std::string Settings::default_path() {
+    const std::string dir = config_dir();
+    return dir.empty() ? std::string() : dir + "/settings.txt";
+}
+
+Settings Settings::load(const std::string& path) {
+    Settings s;
+    if (path.empty()) return s;
+    std::ifstream f(path);
+    std::string line;
+    while (std::getline(f, line)) {
+        if (line == "sound=off") s.sound = false;
+        if (line == "sound=on") s.sound = true;
+    }
+    return s;
+}
+
+bool Settings::save(const std::string& path) const {
+    return write_private_file(path, std::string("sound=") + (sound ? "on" : "off") + "\n");
+}
+
+}  // namespace dice

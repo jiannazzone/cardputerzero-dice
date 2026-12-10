@@ -17,12 +17,14 @@ enum Code : uint16_t {
     kTab = 15,
     kQ = 16, kE = 18, kR = 19, kP = 25,
     kEnter = 28,
+    kF1 = 59, kF2 = 60,  // Fn+1 / Fn+2: debug, force the next d20 to 1 / 20
     kA = 30, kS = 31, kD = 32, kF = 33, kH = 35, kL = 38,
     kLeftShift = 42,
-    kZ = 44, kX = 45, kC = 46, kM = 50,
+    kZ = 44, kX = 45, kC = 46, kV = 47, kM = 50,
     kRightShift = 54,
     kSpace = 57,
     kUp = 103, kLeft = 105, kRight = 106, kDown = 108,
+    kVolumeDown = 114, kVolumeUp = 115,  // Fn+S / Fn+D (printed on the keys)
     // tca8418_keypad_m5stack reuses these for its Sym and Fn modifiers (measured on device).
     kSym = 383,
     kFn = 389,

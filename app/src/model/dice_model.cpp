@@ -71,15 +71,19 @@ std::string RollResult::breakdown() const {
     return s;
 }
 
-RollResult roll(const Pool& pool, ChaChaRng& rng) {
+RollResult roll(const Pool& pool, ChaChaRng& rng, int force_d20) {
     RollResult r;
     r.pool = pool;
     for (int i = 0; i < kDieKinds; ++i) {
         const Die d = die_at(i);
         for (int n = 0; n < pool.counts[i]; ++n) {
             DieResult a{d, static_cast<int>(rng.roll(static_cast<uint32_t>(sides(d))))};
+            if (d == Die::D20 && force_d20) a.value = force_d20;
             if (d == Die::D20 && pool.adv != Advantage::None) {
                 DieResult b{d, static_cast<int>(rng.roll(20))};
+                // A forced value must still be the one kept: the partner can't beat it.
+                if (force_d20 && (pool.adv == Advantage::Advantage ? b.value > a.value : b.value < a.value))
+                    b.value = force_d20;
                 const bool keep_a = pool.adv == Advantage::Advantage ? a.value >= b.value : a.value <= b.value;
                 DieResult kept = keep_a ? a : b;
                 DieResult lost = keep_a ? b : a;

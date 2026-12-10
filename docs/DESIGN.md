@@ -18,6 +18,9 @@
 | `L` | Preset list: `F`/`X` move, Enter load, Backspace twice delete |
 | `M` | Help page listing every key ("M help" always shown under the total) |
 | `E` | Entropy view (what fed the last roll) |
+| `V` | Sound on/off (saved in `~/.config/cardputer-dice/settings.txt`) |
+| Fn+S / Fn+D | Device speaker volume −/+ 5% (PipeWire `wpctl`) |
+| Fn+1 / Fn+2 | **Debug:** next roll's kept d20s land on 1 / 20 (one shot, press again to cancel; not on the help page) |
 | Tab | Roll history |
 | Esc short / long | Back / quit app |
 
@@ -36,7 +39,12 @@
   outlines and was dropped. **Movement and physics belong to the 3D look** (next iteration).
 
 ## v1 extras
-- Roll history (Tab), saved presets (S / L), help page (M), entropy view (E). Sound still to do.
+- Roll history (Tab), saved presets (S / L), help page (M), entropy view (E), sound (V).
+- Sound is synthesized in code (no audio files) and played with miniaudio (PipeWire/Pulse or
+  ALSA on device, CoreAudio in the simulator): a rattle click per die on every number change
+  (up to 5; random delay, level, variant, and ~1 in 4 skipped), one knock per die when the roll
+  lands (up to 8, cascading). Pitch follows die size: d4 highest ... d20 lowest (d% = d10). A rising
+  chime for a nat 20 / low tone for a nat 1 after the last knock, and a tiny tick for key actions.
 - Presets store **dice only** (advantage is chosen per roll), up to 30, in
   `~/.config/cardputer-dice/presets.txt` (one `name<TAB>d4,d6,d8,d10,d12,d20,d%` line each).
 - Pages (help, presets, history, entropy, name entry) are modal: keys act on the page only;

@@ -46,6 +46,8 @@ private:
     void update_overlay();
     void start_tumble(uint32_t duration_ms, bool from_current);
     void animate(uint32_t now_ms);
+    void rattle(float gain);
+    static float pitch_for(dice::Die d);
     void draw_tray(lv_layer_t* layer);
     void flash(bool good);
     uint32_t vrand(uint32_t n);

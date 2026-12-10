@@ -56,7 +56,8 @@ struct RollResult {
     std::string breakdown() const;  // e.g. "d6 2 3 5 · d8 6 · d20 18 (5)"
 };
 
-RollResult roll(const Pool& pool, ChaChaRng& rng);
+// `force_d20` (debug only): 1 or 20 makes every kept d20 that value; 0 rolls normally.
+RollResult roll(const Pool& pool, ChaChaRng& rng, int force_d20 = 0);
 
 class History {
 public:

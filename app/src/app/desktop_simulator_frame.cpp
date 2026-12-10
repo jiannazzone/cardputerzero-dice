@@ -42,6 +42,8 @@ uint16_t map_raw_key(SDL_Keycode key) {
     }
     switch (key) {
         case SDLK_0: return k::k0;
+        case SDLK_F1: return k::kF1;
+        case SDLK_F2: return k::kF2;
         case SDLK_ESCAPE: return k::kEsc;
         case SDLK_BACKSPACE: return k::kBackspace;
         case SDLK_TAB: return k::kTab;

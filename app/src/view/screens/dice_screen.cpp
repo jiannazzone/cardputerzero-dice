@@ -1,5 +1,6 @@
 #include "dice_screen.h"
 
+#include "audio.h"
 #include "raw_keys.h"
 
 #include <algorithm>
@@ -184,6 +185,7 @@ void DiceScreen::tick() {
     while (platform::keys::poll(ev)) c_.handle_key(ev);
     c_.update(platform::keys::now_us());
     const uint32_t now = lv_tick_get();
+    for (int n = std::min(c_.take_clicks(), 3); n > 0; --n) platform::audio::play(platform::audio::Sound::Tick);
 
     const bool shaking = c_.shaking();
     if (shaking && !was_shaking_) {
@@ -345,19 +347,66 @@ void DiceScreen::start_tumble(uint32_t duration_ms, bool /*from_current*/) {
     update_panel();
 }
 
+// Bigger dice sound lower: playback rate by size (d% is a pair of d10s).
+float DiceScreen::pitch_for(dice::Die d) {
+    switch (d) {
+        case dice::Die::D4: return 1.45f;
+        case dice::Die::D6: return 1.28f;
+        case dice::Die::D8: return 1.14f;
+        case dice::Die::D10:
+        case dice::Die::D100: return 1.0f;
+        case dice::Die::D12: return 0.88f;
+        case dice::Die::D20: return 0.78f;
+    }
+    return 1.f;
+}
+
+void DiceScreen::rattle(float gain) {
+    // Up to 5 dice click per number change: each at its own size's pitch, nudged +-10%, with a
+    // random delay (0-45 ms), a random level, and some dice sitting a beat out.
+    const int n = static_cast<int>(vdice_.size());
+    if (!n) return;
+    const int clicks = std::min(n, 5);
+    const float each = gain / std::sqrt(float(clicks));  // a crowd of clicks, not a louder one
+    bool any = false;
+    for (int i = 0; i < clicks; ++i) {
+        const auto& v = vdice_[n <= 5 ? i : int(vrand(uint32_t(n)))];
+        if (vrand(4) == 0 && (any || i + 1 < clicks)) continue;  // skip ~1 in 4, but never all
+        any = true;
+        const float rate = pitch_for(v.shape) * (0.9f + vrand(21) / 100.f);
+        platform::audio::play(platform::audio::Sound::Rattle, each * (0.55f + vrand(46) / 100.f),
+                              int(vrand(46)), rate);
+    }
+}
+
 void DiceScreen::animate(uint32_t now) {
     if (tumbling_) {
         const float p = std::min(1.f, float(now - tumble_start_ms_) / float(tumble_ms_));
         // Number changes every 45 ms at first, slowing to ~220 ms just before landing.
         const uint32_t interval = 45 + uint32_t(175.f * p * p);
-        if (now - last_flicker_ms_ >= interval) {
+        if (now - last_flicker_ms_ >= interval && p < 1.f) {
             last_flicker_ms_ = now;
             for (auto& v : vdice_) v.flicker = std::to_string(1 + vrand(v.sides_for_flicker));
+            // Rattle clicks per number change, one per die (up to 5), staggered a few ms:
+            // more dice sound busier. It slows and softens with the spin.
+            rattle(0.9f - 0.5f * p);
         }
         if (p >= 1.f) {
             tumbling_ = false;
             for (auto& v : vdice_) v.flicker.clear();
             update_panel();
+            // One knock per die (up to 8) in a quick, uneven cascade; the crit sting follows the last.
+            const int knocks = std::clamp(int(vdice_.size()), 1, 8);
+            int at = 0;
+            for (int i = 0; i < knocks; ++i) {
+                const auto& v = vdice_[size_t(i) % vdice_.size()];
+                const float rate = pitch_for(v.shape) * (0.96f + vrand(9) / 100.f);
+                platform::audio::play(platform::audio::Sound::Land, i ? 0.55f + vrand(30) / 100.f : 0.85f, at, rate);
+                at += 22 + int(vrand(30));
+            }
+            const int sting_at = at + 20;
+            if (const auto& r = c_.result(); r && r->any_nat20()) platform::audio::play(platform::audio::Sound::Nat20, 1.f, sting_at);
+            else if (r && r->any_nat1()) platform::audio::play(platform::audio::Sound::Nat1, 1.f, sting_at);
             if (pending_flash_) {
                 pending_flash_ = false;
                 flash(c_.result() && c_.result()->any_nat20());
@@ -369,6 +418,8 @@ void DiceScreen::animate(uint32_t now) {
     if (now - last_flicker_ms_ >= 45) {
         last_flicker_ms_ = now;
         for (auto& v : vdice_) v.flicker = std::to_string(1 + vrand(v.sides_for_flicker));
+        // Rattle with the shake: louder the harder it's shaken, a few beats skipped for texture.
+        if (vrand(3)) rattle(std::clamp(0.3f + 0.35f * c_.shake_energy(), 0.3f, 0.9f));
     }
     update_panel();
 }
@@ -464,7 +515,7 @@ void DiceScreen::update_panel() {
         lv_obj_remove_flag(badge_, LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(badge_, pool.adv == dice::Advantage::Advantage ? "ADV" : "DIS");
     }
-    lv_label_set_text(roll_hint_, "M help");
+    lv_label_set_text(roll_hint_, c_.sound_on() ? "M help" : LV_SYMBOL_MUTE "  M help");
 
     std::string line;
     lv_color_t line_color = MUTED;
@@ -518,8 +569,9 @@ void DiceScreen::update_overlay() {
         title("Keys", "M / Esc to close");
         struct Row { const char* key; const char* what; };
         std::vector<Row> left = {{"3 - 9", "add d4 ... d%"},    {"hold 3-9 + F", "one more"},
-                                 {"hold 3-9 + X", "one fewer"},
-                                 {"A / D", "adv / disadv"},       {"Bksp", "clear dice"}};
+                                 {"hold 3-9 + X", "one fewer"},   {"A / D", "adv / disadv"},
+                                 {"Bksp", "clear dice"},          {"V", "sound on / off"},
+                                 {"Fn + S / D", "volume"}};
         std::vector<Row> right = {{"Enter", c_.has_imu() ? "roll (or shake)" : "roll"},
                                   {"S", "save preset"},           {"L", "load preset"},
                                   {"Tab", "history"},             {"E", "entropy"},
@@ -529,7 +581,7 @@ void DiceScreen::update_overlay() {
             for (const auto& r : rows) {
                 label(overlay_, &lv_font_montserrat_10, TEAL, x, y, key_w, LV_TEXT_ALIGN_LEFT, r.key);
                 label(overlay_, &lv_font_montserrat_10, TXT, x + key_w + 4, y, 160 - key_w - 8, LV_TEXT_ALIGN_LEFT, r.what);
-                y += 19;
+                y += 16;
             }
         };
         column(left, 8, 68);
