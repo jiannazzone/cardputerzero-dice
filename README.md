@@ -40,3 +40,9 @@ cmake --preset darwin-arm64 -DCMAKE_FIND_FRAMEWORK=LAST   # avoids stale png.h f
 cmake --build --preset darwin-arm64-dbg
 ./build/darwin-arm64/Debug/template_app
 ```
+
+## License
+
+MIT — see [LICENSE](LICENSE). Code under `app/` derived from
+[CardputerZero/Template](https://github.com/CardputerZero/Template) also carries M5Stack's MIT
+notice in [`app/LICENSE`](app/LICENSE).
