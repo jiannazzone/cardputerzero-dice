@@ -464,7 +464,7 @@ void DiceScreen::update_panel() {
         lv_obj_remove_flag(badge_, LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(badge_, pool.adv == dice::Advantage::Advantage ? "ADV" : "DIS");
     }
-    lv_label_set_text(roll_hint_, c_.has_imu() ? "Enter/shake" : "Enter");
+    lv_label_set_text(roll_hint_, "M help");
 
     std::string line;
     lv_color_t line_color = MUTED;
@@ -477,7 +477,7 @@ void DiceScreen::update_panel() {
         line = c_.result()->breakdown();
         line_color = TXT;
     } else if (pool.empty()) {
-        line = "3-9 add   A/D adv   Tab history";
+        line = "Press 3-9 to add dice";
     } else {
         line = c_.has_imu() ? "Enter or shake to roll" : "Enter to roll";
     }
@@ -500,16 +500,99 @@ void DiceScreen::update_legend() {
 }
 
 void DiceScreen::update_overlay() {
+    using O = app::DiceController::Overlay;
     if (overlay_) {
         lv_obj_delete(overlay_);
         overlay_ = nullptr;
     }
-    if (c_.overlay() == app::DiceController::Overlay::None) return;
+    const O which = c_.overlay();
+    if (which == O::None) return;
 
     overlay_ = box(root_, 0, 0, kW, kLegendY - 1, BG, true);
-    if (c_.overlay() == app::DiceController::Overlay::History) {
-        label(overlay_, &lv_font_montserrat_12, MUTED, 8, 4, 0, LV_TEXT_ALIGN_LEFT, "History");
-        label(overlay_, &lv_font_montserrat_10, DIM, 200, 6, 112, LV_TEXT_ALIGN_RIGHT, "Tab / Esc to close");
+    auto title = [&](const char* t, const char* close_hint) {
+        label(overlay_, &lv_font_montserrat_12, MUTED, 8, 4, 0, LV_TEXT_ALIGN_LEFT, t);
+        label(overlay_, &lv_font_montserrat_10, DIM, 160, 6, 152, LV_TEXT_ALIGN_RIGHT, close_hint);
+    };
+
+    if (which == O::Help) {
+        title("Keys", "M / Esc to close");
+        struct Row { const char* key; const char* what; };
+        std::vector<Row> left = {{"3 - 9", "add d4 ... d%"},    {"hold 3-9 + F", "one more"},
+                                 {"hold 3-9 + X", "one fewer"},
+                                 {"A / D", "adv / disadv"},       {"Bksp", "clear dice"}};
+        std::vector<Row> right = {{"Enter", c_.has_imu() ? "roll (or shake)" : "roll"},
+                                  {"S", "save preset"},           {"L", "load preset"},
+                                  {"Tab", "history"},             {"E", "entropy"},
+                                  {"hold Esc", "quit"}};
+        auto column = [&](const std::vector<Row>& rows, int x, int key_w) {
+            int y = 22;
+            for (const auto& r : rows) {
+                label(overlay_, &lv_font_montserrat_10, TEAL, x, y, key_w, LV_TEXT_ALIGN_LEFT, r.key);
+                label(overlay_, &lv_font_montserrat_10, TXT, x + key_w + 4, y, 160 - key_w - 8, LV_TEXT_ALIGN_LEFT, r.what);
+                y += 19;
+            }
+        };
+        column(left, 8, 68);
+        column(right, 168, 48);
+        return;
+    }
+
+    if (which == O::SaveName) {
+        title("Save preset", "Enter save   Esc cancel");
+        auto* field = box(overlay_, 8, 30, kW - 16, 30, lv_color_hex(0x1c1f24), true);
+        lv_obj_set_style_border_color(field, TEAL, 0);
+        lv_obj_set_style_border_width(field, 1, 0);
+        lv_obj_set_style_radius(field, 4, 0);
+        const std::string text = c_.name_text() + (c_.name_pristine() ? "" : "_");
+        auto* t = label(field, &lv_font_montserrat_16, c_.name_pristine() ? MUTED : TXT, 8, 6, kW - 32,
+                        LV_TEXT_ALIGN_LEFT, text.c_str());
+        lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_CLIP);
+        std::string dice_line = "Dice: " + c_.pool().formula();
+        label(overlay_, &lv_font_montserrat_12, TXT, 8, 70, kW - 16, LV_TEXT_ALIGN_LEFT, dice_line.c_str());
+        label(overlay_, &lv_font_montserrat_10, DIM, 8, 92, kW - 16, LV_TEXT_ALIGN_LEFT,
+              c_.name_pristine() ? "Type a name (e.g. Longsword) or press Enter to keep this one."
+                                 : "Same name replaces the old preset. Advantage isn't saved.");
+        return;
+    }
+
+    if (which == O::Presets) {
+        title("Presets", "Enter load   Bksp delete   Esc");
+        const auto& items = c_.presets().items();
+        if (!c_.hint().empty()) {  // e.g. a failed write: the main screen's hint line is hidden here
+            label(overlay_, &lv_font_montserrat_10, RED, 8, kLegendY - 15, 300, LV_TEXT_ALIGN_LEFT, c_.hint().c_str());
+        }
+        if (items.empty()) {
+            label(overlay_, &lv_font_montserrat_12, TXT, 8, 30, 304, LV_TEXT_ALIGN_LEFT, "No presets yet.");
+            label(overlay_, &lv_font_montserrat_10, MUTED, 8, 50, 304, LV_TEXT_ALIGN_LEFT,
+                  "Pick dice with 3-9, then press S to save them.");
+            return;
+        }
+        constexpr int kRowH = 22, kRows = 5;
+        const int n = static_cast<int>(items.size());
+        const int sel = std::clamp(c_.preset_selection(), 0, n - 1);
+        const int first = std::clamp(sel - kRows / 2, 0, std::max(0, n - kRows));
+        for (int i = first; i < std::min(n, first + kRows); ++i) {
+            const int y = 21 + (i - first) * kRowH;
+            const bool on = i == sel;
+            auto* row = box(overlay_, 4, y, kW - 8, kRowH - 2, on ? LIT_BG : BG, on);
+            lv_obj_set_style_radius(row, 3, 0);
+            auto* nm = label(row, &lv_font_montserrat_14, on ? TEAL : TXT, 6, 2, 160, LV_TEXT_ALIGN_LEFT,
+                             items[i].name.c_str());
+            lv_label_set_long_mode(nm, LV_LABEL_LONG_MODE_DOTS);
+            lv_obj_set_height(nm, 17);
+            auto* f = label(row, &lv_font_montserrat_12, on ? TXT : MUTED, 170, 3, kW - 8 - 176,
+                            LV_TEXT_ALIGN_RIGHT, items[i].formula().c_str());
+            lv_label_set_long_mode(f, LV_LABEL_LONG_MODE_DOTS);
+        }
+        if (!c_.hint().empty()) return;
+        const char* footer = c_.delete_armed() ? "Press Bksp again to delete" : "F / X to move";
+        label(overlay_, &lv_font_montserrat_10, c_.delete_armed() ? RED : DIM, 8, kLegendY - 15, 200,
+              LV_TEXT_ALIGN_LEFT, footer);
+        return;
+    }
+
+    if (which == O::History) {
+        title("History", "Tab / Esc to close");
         const auto& items = c_.history().items();
         if (items.empty()) {
             label(overlay_, &lv_font_montserrat_12, TXT, 8, 30, 300, LV_TEXT_ALIGN_LEFT, "No rolls yet.");
@@ -531,11 +614,11 @@ void DiceScreen::update_overlay() {
         }
         return;
     }
+
     // Entropy view
     const auto& res = c_.result();
-    std::string title = res ? "Entropy for roll #" + std::to_string(res->id) : std::string("Entropy");
-    label(overlay_, &lv_font_montserrat_12, MUTED, 8, 4, 0, LV_TEXT_ALIGN_LEFT, title.c_str());
-    label(overlay_, &lv_font_montserrat_10, DIM, 200, 6, 112, LV_TEXT_ALIGN_RIGHT, "E / Esc to close");
+    std::string t = res ? "Entropy for roll #" + std::to_string(res->id) : std::string("Entropy");
+    title(t.c_str(), "E / Esc to close");
     std::string body;
     if (res) body = "Fed by: " + (res->sources.empty() ? std::string("clock only") : res->sources) + "\n\n";
     else body = "Roll once to see what fed it.\n\n";

@@ -10,6 +10,7 @@
 #include "dice_screen.h"
 #include "entropy.h"
 #include "logger.h"
+#include "presets.h"
 #include "raw_keys.h"
 #include "theme.h"
 
@@ -92,7 +93,14 @@ private:
             {"bksp", k::kBackspace}, {"tab", k::kTab}, {"esc", k::kEsc}, {"shift", k::kLeftShift},
             {"shake", k::kSimShake}};
         auto it = m.find(n);
-        return it == m.end() ? 0 : it->second;
+        if (it != m.end()) return it->second;
+        // Any other single lowercase letter: its evdev code (for typing preset names).
+        static const std::string rows[3] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
+        static const uint16_t base[3] = {16, 30, 44};
+        if (n.size() == 1)
+            for (int r = 0; r < 3; ++r)
+                if (auto pos = rows[r].find(n[0]); pos != std::string::npos) return uint16_t(base[r] + pos);
+        return 0;
     }
     static void cb(lv_timer_t* t) { static_cast<Script*>(lv_timer_get_user_data(t))->step(); }
     void step() {
@@ -155,7 +163,10 @@ int Application::run() {
     entropy.start();
     LOG_INFO("IMU: {}", entropy.has_imu() ? "BMI270 found" : "none");
 
-    DiceController controller(entropy);
+    dice::PresetStore presets;
+    presets.load();
+    LOG_INFO("presets: {} from {}", presets.items().size(), dice::PresetStore::default_path());
+    DiceController controller(entropy, presets);
     view::DiceScreen screen(controller);
 #if USE_DESKTOP
     Script script(std::getenv("DICE_SCRIPT"));

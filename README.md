@@ -17,8 +17,7 @@ sound, and the 3D dice look are still to come.
 
 ![Simulator screenshots](docs/screenshots/simulator-v0.png)
 
-**Controls:** tap `3`–`9` to add a die · hold a die key + `F`/`X` to add/remove · `Shift`+digit
-removes one · `A`/`D` advantage/disadvantage · `Enter`/`Space` or shake to roll · `Backspace`
+**Controls:** tap `3`–`9` to add a die · hold a die key + `F`/`X` to add/remove · `A`/`D` advantage/disadvantage · `Enter`/`Space` or shake to roll · `Backspace`
 clear · `Tab` history · `E` entropy view · hold `Esc` to quit · `P` FPS overlay (device).
 
 | Path | What |

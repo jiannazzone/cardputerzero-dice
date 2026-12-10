@@ -33,6 +33,13 @@ constexpr SDL_Rect kScreenRect{DesktopSimulatorFrame::kScreenX,
 uint16_t map_raw_key(SDL_Keycode key) {
     namespace k = platform::keys;
     if (key >= SDLK_1 && key <= SDLK_9) return static_cast<uint16_t>(k::k1 + (key - SDLK_1));
+    if (key >= SDLK_a && key <= SDLK_z) {  // letters -> evdev codes by keyboard row
+        static const char* rows[3] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
+        static const uint16_t base[3] = {16, 30, 44};
+        for (int r = 0; r < 3; ++r)
+            for (int i = 0; rows[r][i]; ++i)
+                if (rows[r][i] == char(key)) return static_cast<uint16_t>(base[r] + i);
+    }
     switch (key) {
         case SDLK_0: return k::k0;
         case SDLK_ESCAPE: return k::kEsc;
@@ -42,11 +49,7 @@ uint16_t map_raw_key(SDL_Keycode key) {
         case SDLK_SPACE: return k::kSpace;
         case SDLK_LSHIFT: return k::kLeftShift;
         case SDLK_RSHIFT: return k::kRightShift;
-        case SDLK_a: return k::kA;
-        case SDLK_d: return k::kD;
-        case SDLK_e: return k::kE;
-        case SDLK_f: return k::kF;
-        case SDLK_x: return k::kX;
+        case SDLK_MINUS: return 71;  // the device sends 71 for Sym + -
         case SDLK_BACKQUOTE: return k::kSimShake;  // hold ` to simulate shaking
         default: return 0;
     }

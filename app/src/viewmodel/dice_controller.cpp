@@ -1,5 +1,8 @@
 #include "dice_controller.h"
 
+#include <algorithm>
+#include <cctype>
+
 namespace app {
 namespace k = platform::keys;
 
@@ -10,13 +13,45 @@ int die_for_key(uint16_t code) {
     if (code >= k::k3 && code <= k::k9) return code - k::k3;  // 3..9 -> d4..d%
     return -1;
 }
+
+// Characters allowed in preset names, by evdev code (US layout, as the CardputerZero reports).
+char char_for_key(uint16_t code, bool shift) {
+    static const char* row1 = "qwertyuiop";  // codes 16..25
+    static const char* row2 = "asdfghjkl";   // codes 30..38
+    static const char* row3 = "zxcvbnm";     // codes 44..50
+    char c = 0;
+    if (code >= k::k1 && code <= k::k9) c = char('1' + (code - k::k1));
+    else if (code == k::k0) c = '0';
+    else if (code >= 16 && code <= 25) c = row1[code - 16];
+    else if (code >= 30 && code <= 38) c = row2[code - 30];
+    else if (code >= 44 && code <= 50) c = row3[code - 44];
+    else if (code == k::kSpace) c = ' ';
+    else if (code == 71) c = '-';  // Sym + '-' on the CardputerZero keymap
+    else if (code == 72) c = '+';
+    if (shift && c >= 'a' && c <= 'z') c = char(std::toupper(static_cast<unsigned char>(c)));
+    return c;
+}
+
+std::string trim(std::string s) {
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+    while (!s.empty() && s.front() == ' ') s.erase(s.begin());
+    return s;
+}
 }  // namespace
 
-DiceController::DiceController(platform::Entropy& entropy) : entropy_(entropy) {}
+DiceController::DiceController(platform::Entropy& entropy, dice::PresetStore& presets)
+    : entropy_(entropy), presets_(presets) {}
 
 void DiceController::set_hint(const std::string& text, uint64_t now_us, uint64_t ttl_us) {
     hint_ = text;
     hint_until_us_ = ttl_us ? now_us + ttl_us : 0;
+    touch();
+}
+
+void DiceController::open(Overlay o) {
+    overlay_ = overlay_ == o ? Overlay::None : o;  // the opening key also closes its page
+    delete_armed_ = false;
+    held_die_ = -1;
     touch();
 }
 
@@ -33,28 +68,6 @@ void DiceController::handle_key(const k::Event& ev) {
         return;
     }
     if (ev.code == k::kSym || ev.code == k::kFn) return;
-
-    // Die keys: tap adds one on release; hold + F/X adjusts; Shift removes.
-    const int die = die_for_key(ev.code);
-    if (die >= 0) {
-        if (ev.pressed) {
-            if (shift_held_) {
-                if (pool_.change(dice::die_at(die), -1)) touch();
-                held_die_ = -1;
-                return;
-            }
-            held_die_ = die;
-            held_chorded_ = false;
-            touch();
-        } else if (held_die_ == die) {
-            if (!held_chorded_ && pool_.change(dice::die_at(die), +1)) {
-                // nothing else to do
-            }
-            held_die_ = -1;
-            touch();
-        }
-        return;
-    }
 
     if (ev.code == k::kEsc) {
         if (ev.pressed) {
@@ -74,9 +87,49 @@ void DiceController::handle_key(const k::Event& ev) {
         return;
     }
 
-    if (!ev.pressed) return;
+    switch (overlay_) {
+        case Overlay::SaveName:
+            if (ev.pressed) handle_name_key(ev.code, now);
+            return;
+        case Overlay::Presets:
+            if (ev.pressed) handle_presets_key(ev.code, now);
+            return;
+        case Overlay::Help:
+        case Overlay::History:
+        case Overlay::Entropy:
+            if (!ev.pressed) return;
+            if (ev.code == k::kM) open(Overlay::Help);
+            else if (ev.code == k::kTab) open(Overlay::History);
+            else if (ev.code == k::kE) open(Overlay::Entropy);
+            else if (ev.code == k::kL) open(Overlay::Presets);
+            else if (ev.code == k::kEnter || ev.code == k::kSpace) {
+                overlay_ = Overlay::None;
+                handle_main_key(ev.code, now);  // Enter from a page still rolls
+            }
+            return;
+        case Overlay::None:
+            break;
+    }
 
-    switch (ev.code) {
+    // Die keys: tap adds one on release; hold + F/X adds/removes (down to zero).
+    const int die = die_for_key(ev.code);
+    if (die >= 0) {
+        if (ev.pressed) {
+            held_die_ = die;
+            held_chorded_ = false;
+            touch();
+        } else if (held_die_ == die) {
+            if (!held_chorded_) pool_.change(dice::die_at(die), +1);
+            held_die_ = -1;
+            touch();
+        }
+        return;
+    }
+    if (ev.pressed) handle_main_key(ev.code, now);
+}
+
+void DiceController::handle_main_key(uint16_t code, uint64_t now) {
+    switch (code) {
         case k::kF:
         case k::kUp:
             if (held_die_ >= 0) {
@@ -104,31 +157,29 @@ void DiceController::handle_key(const k::Event& ev) {
             break;
         case k::kEnter:
         case k::kSpace:
-            if (overlay_ != Overlay::None) {
-                overlay_ = Overlay::None;
-                touch();
-            }
-            if (pool_.empty()) {
-                set_hint("Add dice with 3-9", now);
-            } else {
-                roll_now();
-            }
+            if (pool_.empty()) set_hint("Add dice with 3-9 first", now);
+            else roll_now();
             break;
         case k::kBackspace:
-            pool_ = dice::Pool{};
+            pool_ = dice::Pool{};  // dice and advantage
             result_.reset();
             touch();
             break;
-        case k::kTab:
-            overlay_ = overlay_ == Overlay::History ? Overlay::None : Overlay::History;
-            touch();
+        case k::kS:
+            if (pool_.empty()) {
+                set_hint("Pick dice first, then S to save them", now);
+                break;
+            }
+            name_ = pool_.formula();
+            name_pristine_ = true;
+            open(Overlay::SaveName);
             break;
+        case k::kL: open(Overlay::Presets); break;
+        case k::kM: open(Overlay::Help); break;
+        case k::kTab: open(Overlay::History); break;
+        case k::kE: open(Overlay::Entropy); break;
         case k::kP:
             perf_ = !perf_;
-            touch();
-            break;
-        case k::kE:
-            overlay_ = overlay_ == Overlay::Entropy ? Overlay::None : Overlay::Entropy;
             touch();
             break;
         default:
@@ -136,7 +187,86 @@ void DiceController::handle_key(const k::Event& ev) {
     }
 }
 
+void DiceController::handle_name_key(uint16_t code, uint64_t now) {
+    if (code == k::kEnter) {
+        dice::Preset p;
+        p.name = trim(name_).empty() ? pool_.formula() : trim(name_);
+        p.counts = pool_.counts;
+        const int index = presets_.upsert(p);
+        overlay_ = Overlay::None;
+        if (index < 0) set_hint("Preset list is full - delete one in L", now, 2500000);
+        else if (!presets_.save()) set_hint("Couldn't write presets file", now, 2500000);
+        else {
+            preset_sel_ = index;
+            set_hint("Saved \"" + p.name + "\" - L to load", now, 2000000);
+        }
+        touch();
+        return;
+    }
+    if (code == k::kBackspace) {
+        if (name_pristine_) name_.clear();
+        else if (!name_.empty()) name_.pop_back();
+        name_pristine_ = false;
+        touch();
+        return;
+    }
+    const char c = char_for_key(code, shift_held_);
+    if (!c) return;
+    if (name_pristine_) {
+        name_.clear();
+        name_pristine_ = false;
+    }
+    if (name_.size() < dice::PresetStore::kMaxNameLength) name_ += c;
+    touch();
+}
+
+void DiceController::handle_presets_key(uint16_t code, uint64_t now) {
+    const int n = static_cast<int>(presets_.items().size());
+    const bool was_armed = delete_armed_;
+    if (code != k::kBackspace) delete_armed_ = false;
+    switch (code) {
+        case k::kF:
+        case k::kUp:
+            if (n) preset_sel_ = (preset_sel_ + n - 1) % n;
+            break;
+        case k::kX:
+        case k::kDown:
+            if (n) preset_sel_ = (preset_sel_ + 1) % n;
+            break;
+        case k::kEnter:
+            if (n) {
+                const auto& p = presets_.items()[std::clamp(preset_sel_, 0, n - 1)];
+                pool_.counts = p.counts;  // advantage stays as it is
+                overlay_ = Overlay::None;
+                set_hint("Loaded \"" + p.name + "\" - Enter to roll", now, 2000000);
+            }
+            break;
+        case k::kBackspace:
+            if (!n) break;
+            if (!delete_armed_) {
+                delete_armed_ = true;  // second Backspace confirms
+            } else {
+                presets_.remove(static_cast<size_t>(std::clamp(preset_sel_, 0, n - 1)));
+                if (!presets_.save()) set_hint("Couldn't write presets file", now, 2500000);
+                delete_armed_ = false;
+                preset_sel_ = std::clamp(preset_sel_, 0, std::max(0, n - 2));
+            }
+            break;
+        case k::kL:
+            overlay_ = Overlay::None;
+            break;
+        case k::kM:
+            overlay_ = Overlay::Help;
+            break;
+        default:
+            if (was_armed != delete_armed_) touch();  // take down the "press again" prompt
+            return;
+    }
+    touch();
+}
+
 void DiceController::roll_now() {
+    if (held_die_ >= 0) held_chorded_ = true;  // its release must not change the rolled pool
     std::string sources;
     const auto seed = entropy_.draw(sources);
     dice::ChaChaRng rng(seed);
@@ -164,8 +294,7 @@ void DiceController::update(uint64_t now_us) {
         hint_until_us_ = 0;
         touch();
     }
-    if (entropy_.take_shake_roll() && !pool_.empty()) {
-        overlay_ = Overlay::None;
+    if (entropy_.take_shake_roll() && !pool_.empty() && overlay_ == Overlay::None) {
         roll_now();
     }
 }

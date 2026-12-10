@@ -10,11 +10,14 @@
 |---|---|
 | Tap 3–9 | +1 of that die (applied on key **release**, so a chord doesn't also add one) |
 | Hold 3–9 + `F` / `X` (no Fn) | +1 / −1 of that die per press |
-| Shift + 3–9 | −1 of that die |
 | `A` / `D` | Toggle advantage / disadvantage (d20s only) |
 | Enter / Space | Roll (re-roll the same pool) |
 | Shake (IMU models) | Roll |
 | Backspace | Clear pool |
+| `S` | Save the current dice as a named preset (name prefilled with the formula; same name overwrites) |
+| `L` | Preset list: `F`/`X` move, Enter load, Backspace twice delete |
+| `M` | Help page listing every key ("M help" always shown under the total) |
+| `E` | Entropy view (what fed the last roll) |
 | Tab | Roll history |
 | Esc short / long | Back / quit app |
 
@@ -33,7 +36,11 @@
   outlines and was dropped. **Movement and physics belong to the 3D look** (next iteration).
 
 ## v1 extras
-- Roll history (Tab), saved presets (letter keys), entropy view, sound (rattle + settle click).
+- Roll history (Tab), saved presets (S / L), help page (M), entropy view (E). Sound still to do.
+- Presets store **dice only** (advantage is chosen per roll), up to 30, in
+  `~/.config/cardputer-dice/presets.txt` (one `name<TAB>d4,d6,d8,d10,d12,d20,d%` line each).
+- Pages (help, presets, history, entropy, name entry) are modal: keys act on the page only;
+  Esc closes; Enter from help/history/entropy still rolls.
 
 ## Dice look
 - **User setting: Flat or 3D.**
@@ -46,5 +53,4 @@
   18–26 px, camera tilt, and palettes. Saved in `docs/prototypes/dice-3d.html`.
 
 ## Open
-- Preset save/recall gesture.
 - Verify on device: two-key chords (digit + F/X) register without ghosting on the TCA8418 matrix.
