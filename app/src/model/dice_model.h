@@ -47,7 +47,7 @@ struct DieResult {
 struct RollResult {
     uint64_t id = 0;
     Pool pool;
-    std::vector<DieResult> dice;  // grouped by die kind; a dropped d20 follows its kept partner
+    std::vector<DieResult> dice;  // grouped by die kind; advantage d20s in roll order (either may be dropped)
     int total = 0;
     std::string sources;  // which entropy sources fed this roll, e.g. "keys 9, imu 94, battery 5"
 

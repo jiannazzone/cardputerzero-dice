@@ -28,7 +28,9 @@
 - Pool is **kept** after a roll.
 
 ## Results
-- Advantage/disadvantage applies to d20s only; tray shows **both** d20s with the dropped one dimmed.
+- Advantage/disadvantage applies to d20s only; tray shows **both** d20s in the order they were
+  rolled (the kept one can be either side; ties pick a side at random), and the dropped one is
+  dimmed only once the dice land. Nothing (dropped die, crit colours) is revealed mid-roll.
 - Nat 20 green, nat 1 red, plus a brief screen-edge flash.
 
 ## Animation

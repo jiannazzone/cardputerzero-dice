@@ -56,8 +56,20 @@ std::string RollResult::breakdown() const {
     std::string s;
     Die current = Die::D4;
     bool first = true;
-    // "d6: 6, 2, 3, 1   d8: 8   d20: 16 (8)" -- dropped advantage d20s in parentheses.
-    for (const auto& d : dice) {
+    // "d6: 6, 2, 3, 1   d8: 8   d20: 16 (8)" -- dropped advantage d20s in parentheses, written
+    // after their kept partner whichever side it landed on.
+    std::vector<const DieResult*> order;
+    for (size_t i = 0; i < dice.size(); ++i) {
+        if (dice[i].dropped && i + 1 < dice.size() && dice[i + 1].die == dice[i].die && !dice[i + 1].dropped) {
+            order.push_back(&dice[i + 1]);
+            order.push_back(&dice[i]);
+            ++i;
+        } else {
+            order.push_back(&dice[i]);
+        }
+    }
+    for (const DieResult* dp : order) {
+        const DieResult& d = *dp;
         if (first || d.die != current) {
             if (!first) s += "   ";
             s += std::string(name(d.die)) + ":";
@@ -78,23 +90,28 @@ RollResult roll(const Pool& pool, ChaChaRng& rng, int force_d20) {
         const Die d = die_at(i);
         for (int n = 0; n < pool.counts[i]; ++n) {
             DieResult a{d, static_cast<int>(rng.roll(static_cast<uint32_t>(sides(d))))};
-            if (d == Die::D20 && force_d20) a.value = force_d20;
             if (d == Die::D20 && pool.adv != Advantage::None) {
+                // Both d20s stay in the order they were rolled (left, right), so the kept one is
+                // on either side: always showing the loser on the right would look rigged.
                 DieResult b{d, static_cast<int>(rng.roll(20))};
-                // A forced value must still be the one kept: the partner can't beat it.
-                if (force_d20 && (pool.adv == Advantage::Advantage ? b.value > a.value : b.value < a.value))
-                    b.value = force_d20;
-                const bool keep_a = pool.adv == Advantage::Advantage ? a.value >= b.value : a.value <= b.value;
-                DieResult kept = keep_a ? a : b;
-                DieResult lost = keep_a ? b : a;
-                lost.dropped = true;
+                if (force_d20) {  // debug: put the forced value on a random side; the other can't beat it
+                    DieResult& f = rng.roll(2) == 1 ? a : b;
+                    DieResult& o = &f == &a ? b : a;
+                    f.value = force_d20;
+                    if (pool.adv == Advantage::Advantage ? o.value > f.value : o.value < f.value) o.value = force_d20;
+                }
+                const bool keep_a = a.value == b.value ? rng.roll(2) == 1  // tie: either side, at random
+                                    : pool.adv == Advantage::Advantage ? a.value > b.value : a.value < b.value;
+                DieResult& kept = keep_a ? a : b;
+                (keep_a ? b : a).dropped = true;
                 kept.nat20 = kept.value == 20;
                 kept.nat1 = kept.value == 1;
                 r.total += kept.value;
-                r.dice.push_back(kept);
-                r.dice.push_back(lost);
+                r.dice.push_back(a);
+                r.dice.push_back(b);
                 continue;
             }
+            if (d == Die::D20 && force_d20) a.value = force_d20;
             if (d == Die::D20) {
                 a.nat20 = a.value == 20;
                 a.nat1 = a.value == 1;

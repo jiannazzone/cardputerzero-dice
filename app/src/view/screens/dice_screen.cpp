@@ -417,7 +417,8 @@ void DiceScreen::render_3d() {
     items.reserve(vdice_.size());
     for (const auto& v : vdice_) {
         Look look = v.look;
-        if (animating && look != Look::Dropped && look != Look::Pending) look = Look::Normal;  // colours on landing
+        // Nothing is revealed until the dice land: not the crit colours, not which d20 is dropped.
+        if (animating && look != Look::Pending) look = Look::Normal;
         items.push_back({&solid_for(v.shape), v.q, v.rx, v.ry, v.r * 1.12f, &looks3d_[size_t(look)]});
     }
     d3::draw_dice(canvas_, items, atlas_);
@@ -555,7 +556,7 @@ void DiceScreen::draw_tray(lv_layer_t* layer) {
             case Look::Nat20: stroke = GREEN; text = GREEN; fill = true; break;
             case Look::Nat1: stroke = RED; text = RED; fill = true; break;
         }
-        if (animating && v.look != Look::Dropped) stroke = TXT, text = TXT, fill = false;
+        if (animating) stroke = TXT, text = TXT, fill = false;  // reveal kept/dropped and crits on landing
         const float cx = a.x1 + v.rx, cy = a.y1 + v.ry;
         auto pts = outline(v.shape, v.r, v.ra);
         if (fill) {
