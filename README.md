@@ -43,7 +43,7 @@ CP0_USER=<device-login> ./run.sh info     # or: imubench, shake, keys, dice, sel
 
 ```sh
 cd app
-cmake --preset darwin-arm64 -DCMAKE_FIND_FRAMEWORK=LAST   # avoids stale png.h from Mono.framework
+cmake --preset darwin-arm64
 cmake --build --preset darwin-arm64-dbg
 ./build/darwin-arm64/Debug/cardputer_dice    # hold ` to simulate shaking
 ```

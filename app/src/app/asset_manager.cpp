@@ -16,7 +16,7 @@
 #include <utility>
 
 #ifndef APP_NAME
-#define APP_NAME "template_app"
+#define APP_NAME "cardputer_dice"
 #endif
 
 #ifndef APP_CMAKE_ASSETS_ROOT

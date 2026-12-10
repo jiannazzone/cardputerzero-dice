@@ -5,7 +5,6 @@
 
 #include "app.h"
 
-#include "asset_manager.h"
 #include "dice_controller.h"
 #include "dice_screen.h"
 #include "entropy.h"
@@ -21,6 +20,7 @@
 #include <string>
 
 #if USE_DESKTOP
+#include "asset_manager.h"
 #include "desktop_simulator_frame.h"
 #include "screenshot_service.h"
 
@@ -143,8 +143,8 @@ int Application::run() {
     logger::Logger::set_tag("dice");
     lv_init();
 
-    AssetManager assets;
 #if USE_DESKTOP
+    AssetManager assets;  // simulator shell images
     DesktopSimulatorFrame simulator_frame(assets);
     auto* display = simulator_frame.display();
 #else

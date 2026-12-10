@@ -10,7 +10,6 @@
 
 #include "asset_manager.h"
 #include "desktop_virtual_keypad.h"
-#include "linux_input.h"
 #include "raw_keys.h"
 #include "logger.h"
 #include "theme.h"
@@ -55,57 +54,6 @@ uint16_t map_raw_key(SDL_Keycode key) {
         case SDLK_BACKQUOTE: return k::kSimShake;  // hold ` to simulate shaking
         default: return 0;
     }
-}
-
-uint32_t map_control_key(SDL_Keycode key) {
-    switch (key) {
-        case SDLK_RIGHT:
-        case SDLK_KP_PLUS:
-            return LV_KEY_RIGHT;
-        case SDLK_LEFT:
-        case SDLK_KP_MINUS:
-            return LV_KEY_LEFT;
-        case SDLK_UP:
-            return LV_KEY_UP;
-        case SDLK_DOWN:
-            return LV_KEY_DOWN;
-        case SDLK_ESCAPE:
-            return LV_KEY_ESC;
-        case SDLK_BACKSPACE:
-            return LV_KEY_BACKSPACE;
-        case SDLK_DELETE:
-            return LV_KEY_DEL;
-        case SDLK_KP_ENTER:
-        case SDLK_RETURN:
-            return LV_KEY_ENTER;
-        case SDLK_TAB:
-        case SDLK_PAGEDOWN:
-            return LV_KEY_NEXT;
-        case SDLK_PAGEUP:
-            return LV_KEY_PREV;
-        case SDLK_HOME:
-            return LV_KEY_HOME;
-        case SDLK_END:
-            return LV_KEY_END;
-        case SDLK_PRINTSCREEN:
-            return platform::kKeyPrintScreen;
-        case SDLK_HELP:
-            return platform::kKeyHelp;
-        case SDLK_4:
-        case SDLK_KP_4:
-            return '4';
-        default:
-            return 0;
-    }
-}
-
-uint32_t utf8_character_size(const char* text) {
-    const auto lead = static_cast<uint8_t>(*text);
-    if ((lead & 0x80U) == 0) return 1;
-    if ((lead & 0xe0U) == 0xc0U) return 2;
-    if ((lead & 0xf0U) == 0xe0U) return 3;
-    if ((lead & 0xf8U) == 0xf0U) return 4;
-    return 1;
 }
 
 } // namespace
@@ -291,7 +239,7 @@ bool DesktopSimulatorFrame::initialize_display() {
     lv_indev_set_mode(encoder_, LV_INDEV_MODE_EVENT);
     lv_indev_set_display(encoder_, display_);
 
-    keypad_ = std::make_unique<DesktopVirtualKeypad>(display_);
+    keypad_ = std::make_unique<DesktopVirtualKeypad>();
     render();
     return true;
 }
@@ -405,25 +353,6 @@ void DesktopSimulatorFrame::handle_event(const SDL_Event& event, bool& running) 
             if (const auto code = map_raw_key(event.key.keysym.sym)) {
                 platform::keys::push({code, event.type == SDL_KEYDOWN, platform::keys::now_us()});
             }
-            const auto control = map_control_key(event.key.keysym.sym);
-            if (control != 0) {
-                emit_physical_key(static_cast<int32_t>(control), event.type == SDL_KEYDOWN);
-            }
-            return;
-        }
-        case SDL_TEXTINPUT: {
-            const char* cursor = event.text.text;
-            while (*cursor != '\0') {
-                const auto length = utf8_character_size(cursor);
-                uint32_t key = 0;
-                std::copy_n(reinterpret_cast<const uint8_t*>(cursor),
-                            std::min<uint32_t>(length, sizeof(key)),
-                            reinterpret_cast<uint8_t*>(&key));
-                if (keypad_ && key != '4') {
-                    keypad_->emit_key(key);
-                }
-                cursor += length;
-            }
             return;
         }
         default:
@@ -443,12 +372,6 @@ void DesktopSimulatorFrame::update_pointer(int32_t window_x, int32_t window_y, b
                             view::kScreenHeight - 1);
     pointer_pressed_ = pressed;
     lv_indev_read(pointer_);
-}
-
-void DesktopSimulatorFrame::emit_physical_key(int32_t key, bool pressed) {
-    if (keypad_) {
-        keypad_->emit_key_state(static_cast<uint32_t>(key), pressed);
-    }
 }
 
 void DesktopSimulatorFrame::render() {
