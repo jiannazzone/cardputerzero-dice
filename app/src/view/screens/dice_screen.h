@@ -5,7 +5,9 @@
 #pragma once
 
 #include "dice_controller.h"
+#include "die_renderer.h"
 #include "lvgl.h"
+#include "polyhedron.h"
 
 #include <array>
 #include <cstdint>
@@ -31,8 +33,13 @@ private:
         int sides_for_flicker;
         float x = 0, y = 0, r = 10;  // settled position in tray coordinates
         float rest_angle = 0;
-        float rx = 0, ry = 0, ra = 0;  // drawn position/angle (3D will animate these)
+        float rx = 0, ry = 0, ra = 0;  // drawn position/angle (flat look)
         std::string flicker;
+        // 3D look: the value to rest on (-1 while unrolled), and the tumble state.
+        int value3d = -1;
+        d3::Quat q, q_from, q_rest;
+        d3::V3 spin_axis{1, 0, 0};
+        float spin_speed = 0;
     };
 
     static void tick_cb(lv_timer_t* t);
@@ -49,6 +56,10 @@ private:
     void rattle(float gain);
     static float pitch_for(dice::Die d);
     void draw_tray(lv_layer_t* layer);
+    bool use_3d() const { return c_.dice_3d(); }
+    const d3::Polyhedron& solid_for(dice::Die d) const { return solids_[static_cast<size_t>(d)]; }
+    void set_rest_poses();
+    void render_3d();
     void flash(bool good);
     uint32_t vrand(uint32_t n);
 
@@ -78,6 +89,15 @@ private:
     std::unique_ptr<dice::ChaChaRng> vrng_;
     uint32_t vrng_counter_ = 0;
     bool pending_flash_ = false;
+
+    // 3D look
+    std::array<d3::Polyhedron, dice::kDieKinds> solids_;  // indexed like dice::Die
+    d3::GlyphAtlas atlas_;
+    std::array<d3::Look, 6> looks3d_{};  // indexed like Look
+    lv_obj_t* canvas_ = nullptr;
+    lv_draw_buf_t* canvas_buf_ = nullptr;
+    bool shown_3d_ = false;
+    uint32_t last_frame_ms_ = 0;
 };
 
 }  // namespace view

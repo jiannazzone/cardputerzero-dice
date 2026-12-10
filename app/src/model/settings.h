@@ -7,6 +7,7 @@ namespace dice {
 
 struct Settings {
     bool sound = true;
+    bool dice_3d = true;  // dice look: 3D (default) or flat outlines
 
     static std::string default_path();
     static Settings load(const std::string& path = default_path());

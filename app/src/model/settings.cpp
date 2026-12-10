@@ -19,12 +19,15 @@ Settings Settings::load(const std::string& path) {
     while (std::getline(f, line)) {
         if (line == "sound=off") s.sound = false;
         if (line == "sound=on") s.sound = true;
+        if (line == "look=flat") s.dice_3d = false;
+        if (line == "look=3d") s.dice_3d = true;
     }
     return s;
 }
 
 bool Settings::save(const std::string& path) const {
-    return write_private_file(path, std::string("sound=") + (sound ? "on" : "off") + "\n");
+    return write_private_file(path, std::string("sound=") + (sound ? "on" : "off") + "\nlook=" +
+                                        (dice_3d ? "3d" : "flat") + "\n");
 }
 
 }  // namespace dice

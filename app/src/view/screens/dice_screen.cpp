@@ -125,6 +125,35 @@ DiceScreen::DiceScreen(app::DiceController& controller) : c_(controller) {
     tray_ = box(root_, 0, 0, kTrayW, kTrayH, BG, false);
     lv_obj_add_event_cb(tray_, tray_draw_cb, LV_EVENT_DRAW_MAIN, this);
 
+    // 3D look: real solids drawn into a canvas over the tray (see dice3d/).
+    const d3::Kind kinds[dice::kDieKinds] = {d3::Kind::D4,  d3::Kind::D6,  d3::Kind::D8,  d3::Kind::D10,
+                                             d3::Kind::D12, d3::Kind::D20, d3::Kind::D100};
+    std::vector<std::string> labels;
+    for (int i = 0; i < dice::kDieKinds; ++i) {
+        solids_[size_t(i)] = d3::make_die(kinds[i]);
+        for (const auto& f : solids_[size_t(i)].faces) labels.push_back(f.label);
+        for (const auto& l : solids_[size_t(i)].vertex_label) labels.push_back(l);
+    }
+    atlas_.build(&lv_font_montserrat_20, labels);
+    auto palette = [](uint32_t dark, uint32_t light, uint32_t ink) {
+        d3::Look l;
+        l.body_dark = lv_color_hex(dark);
+        l.body_light = lv_color_hex(light);
+        l.ink = lv_color_hex(ink);
+        return l;
+    };
+    looks3d_[size_t(Look::Pending)] = palette(0x1b2624, 0x4c6660, 0xa9bcb6);  // not rolled yet
+    looks3d_[size_t(Look::Normal)] = palette(0x063a30, 0x7fd8b8, 0xf4f1e6);
+    looks3d_[size_t(Look::Kept)] = looks3d_[size_t(Look::Normal)];
+    looks3d_[size_t(Look::Dropped)] = palette(0x1c1d20, 0x4a4c52, 0x9a9ca2);
+    looks3d_[size_t(Look::Nat20)] = palette(0x1b4210, 0x6cc04a, 0xf7fff0);
+    looks3d_[size_t(Look::Nat1)] = palette(0x3d0c0c, 0xe8605c, 0xfff6ea);
+    canvas_buf_ = lv_draw_buf_create(kTrayW, kTrayH, LV_COLOR_FORMAT_ARGB8888, 0);
+    canvas_ = lv_canvas_create(root_);
+    lv_canvas_set_draw_buf(canvas_, canvas_buf_);
+    lv_obj_set_pos(canvas_, 0, 0);
+    lv_obj_add_flag(canvas_, LV_OBJ_FLAG_HIDDEN);
+
     line_ = label(root_, &lv_font_montserrat_12, MUTED, 4, 127, kTrayW - 8, LV_TEXT_ALIGN_LEFT, "");
     lv_label_set_long_mode(line_, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_height(line_, 15);
@@ -166,6 +195,8 @@ DiceScreen::DiceScreen(app::DiceController& controller) : c_(controller) {
 
 DiceScreen::~DiceScreen() {
     if (timer_) lv_timer_delete(timer_);
+    if (canvas_) lv_obj_delete(canvas_);
+    if (canvas_buf_) lv_draw_buf_destroy(canvas_buf_);
 }
 
 void DiceScreen::tick_cb(lv_timer_t* t) { static_cast<DiceScreen*>(lv_timer_get_user_data(t))->tick(); }
@@ -198,12 +229,20 @@ void DiceScreen::tick() {
         if (c_.result_matches_pool()) {  // show the pool as "unrolled" while shaking
             for (auto& v : vdice_) v.flicker = "?";
         }
+        for (auto& v : vdice_) {  // 3D: each die starts spinning about its own axis
+            v.spin_axis = d3::normalize({float(int(vrand(201)) - 100), float(int(vrand(201)) - 100),
+                                         float(int(vrand(201)) - 100)});
+        }
+        last_frame_ms_ = now;
     }
 
     const bool new_roll = c_.take_new_roll();
     if (new_roll) {
+        std::vector<VDie> before = vdice_;
         build_vdice();
         layout_vdice();
+        if (before.size() == vdice_.size())  // 3D: tumble from wherever each die was
+            for (size_t i = 0; i < vdice_.size(); ++i) vdice_[i].q = before[i].q;
         vrng_ = std::make_unique<dice::ChaChaRng>(c_.anim_seed());
         // After a shake the numbers are already spinning, so land a little sooner.
         start_tumble(was_shaking_ ? 600 : 900, was_shaking_);
@@ -229,17 +268,29 @@ void DiceScreen::tick() {
         update_overlay();
         lv_obj_invalidate(tray_);
         seen_version_ = c_.version();
+        if (use_3d() != shown_3d_) {
+            shown_3d_ = use_3d();
+            if (shown_3d_) lv_obj_remove_flag(canvas_, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(canvas_, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (shown_3d_) render_3d();
     }
 
     if (tumbling_ || shaking) {
         animate(now);
-        lv_obj_invalidate(tray_);
+        if (shown_3d_) render_3d();
+        else lv_obj_invalidate(tray_);
     }
 }
 
 void DiceScreen::rebuild() {
     build_vdice();
     layout_vdice();
+    shown_3d_ = use_3d();
+    if (shown_3d_) {
+        lv_obj_remove_flag(canvas_, LV_OBJ_FLAG_HIDDEN);
+        render_3d();
+    }
     update_panel();
     update_legend();
     update_overlay();
@@ -255,7 +306,9 @@ void DiceScreen::build_vdice() {
         for (const auto& d : c_.result()->dice) {
             if (d.die == dice::Die::D100) {
                 vdice_.push_back({dice::Die::D100, d.tens_text(), Look::Normal, 10});
+                vdice_.back().value3d = (d.value % 100) / 10 * 10;  // tens die: 00 ... 90
                 vdice_.push_back({dice::Die::D10, d.ones_text(), Look::Normal, 10});
+                vdice_.back().value3d = d.value % 10;               // ones die: 0 ... 9
                 continue;
             }
             Look look = Look::Normal;
@@ -266,6 +319,7 @@ void DiceScreen::build_vdice() {
                 else if (adv) look = Look::Kept;
             }
             vdice_.push_back({d.die, std::to_string(d.value), look, dice::sides(d.die)});
+            vdice_.back().value3d = (d.die == dice::Die::D10 && d.value == 10) ? 0 : d.value;  // d10 "0" is 10
         }
     } else {
         for (int i = 0; i < dice::kDieKinds; ++i) {
@@ -295,7 +349,7 @@ void DiceScreen::layout_vdice() {
     }
     const int n = static_cast<int>(slots.size());
     if (!n) return;
-    float r = 24, cell = 0;
+    float r = use_3d() ? 40 : 24, cell = 0;  // solids read better a bit larger when there's room
     int cols = 1, rows = 1;
     for (; r >= 7; r -= 1) {
         cell = r * 2.5f;
@@ -335,12 +389,52 @@ void DiceScreen::layout_vdice() {
             v.ry = v.y;
         }
     }
+    set_rest_poses();
+}
+
+// 3D resting orientation per die: the result face toward the viewer (unrolled dice show an
+// arbitrary but stable face), with a little per-slot yaw and in-plane turn so the tray looks tossed.
+void DiceScreen::set_rest_poses() {
+    static const float kYaw[] = {-8, 6, -3, 9, -6, 4};
+    for (size_t i = 0; i < vdice_.size(); ++i) {
+        auto& v = vdice_[i];
+        const auto& s = solid_for(v.shape);
+        int value = v.value3d;
+        if (value < 0) {
+            const int n = (s.max_value - s.min_value) / s.value_step + 1;
+            value = s.min_value + int((i * 7 + 3) % size_t(n)) * s.value_step;
+        }
+        const float yaw = kYaw[i % 6] * (v.shape == dice::Die::D20 ? 0.5f : 1.f);
+        v.q_rest = d3::rest_pose(s, value, s.rest_tilt_deg, yaw, v.rest_angle * 180.f / float(M_PI));
+        v.q = v.q_rest;
+    }
+}
+
+void DiceScreen::render_3d() {
+    lv_canvas_fill_bg(canvas_, BG, LV_OPA_COVER);
+    const bool animating = tumbling_ || c_.shaking();
+    std::vector<d3::DieDraw> items;
+    items.reserve(vdice_.size());
+    for (const auto& v : vdice_) {
+        Look look = v.look;
+        if (animating && look != Look::Dropped && look != Look::Pending) look = Look::Normal;  // colours on landing
+        items.push_back({&solid_for(v.shape), v.q, v.rx, v.ry, v.r * 1.12f, &looks3d_[size_t(look)]});
+    }
+    d3::draw_dice(canvas_, items, atlas_);
+    lv_obj_invalidate(canvas_);
 }
 
 void DiceScreen::start_tumble(uint32_t duration_ms, bool /*from_current*/) {
     // Flat dice don't move: the numbers on their faces spin like a slot machine, slow down,
     // and land. (Movement and physics are reserved for the 3D look.)
-    for (auto& v : vdice_) v.flicker = std::to_string(1 + vrand(v.sides_for_flicker));
+    for (auto& v : vdice_) {
+        v.flicker = std::to_string(1 + vrand(v.sides_for_flicker));
+        // 3D: tumble in place about a random axis, slowing down, then turn to the result.
+        v.q_from = v.q;
+        v.spin_axis = d3::normalize({float(int(vrand(201)) - 100), float(int(vrand(201)) - 100),
+                                     float(int(vrand(201)) - 100)});
+        v.spin_speed = 9.f + float(vrand(700)) / 100.f;
+    }
     tumbling_ = true;
     tumble_start_ms_ = last_flicker_ms_ = lv_tick_get();
     tumble_ms_ = duration_ms;
@@ -380,8 +474,19 @@ void DiceScreen::rattle(float gain) {
 }
 
 void DiceScreen::animate(uint32_t now) {
+    const float dt = std::clamp(float(now - last_frame_ms_) / 1000.f, 0.f, 0.05f);
+    last_frame_ms_ = now;
     if (tumbling_) {
         const float p = std::min(1.f, float(now - tumble_start_ms_) / float(tumble_ms_));
+        if (shown_3d_) {
+            const float t = float(now - tumble_start_ms_) / 1000.f, tau = 0.4f;
+            const float b = std::clamp((p - 0.35f) / 0.65f, 0.f, 1.f), s = b * b * (3 - 2 * b);
+            for (auto& v : vdice_) {
+                const d3::Quat free =
+                    d3::Quat::axis_angle(v.spin_axis, v.spin_speed * tau * (1 - std::exp(-t / tau))) * v.q_from;
+                v.q = p >= 1.f ? v.q_rest : d3::slerp(free, v.q_rest, s);
+            }
+        }
         // Number changes every 45 ms at first, slowing to ~220 ms just before landing.
         const uint32_t interval = 45 + uint32_t(175.f * p * p);
         if (now - last_flicker_ms_ >= interval && p < 1.f) {
@@ -414,6 +519,16 @@ void DiceScreen::animate(uint32_t now) {
         }
         return;
     }
+    // Shaking: 3D dice spin about wandering axes, faster the harder it's shaken.
+    if (shown_3d_) {
+        const float w = 6.f + 10.f * std::clamp(c_.shake_energy(), 0.f, 1.5f);
+        for (auto& v : vdice_) {
+            v.spin_axis = d3::normalize(v.spin_axis + d3::V3{float(int(vrand(21)) - 10) / 100.f,
+                                                             float(int(vrand(21)) - 10) / 100.f,
+                                                             float(int(vrand(21)) - 10) / 100.f});
+            v.q = (d3::Quat::axis_angle(v.spin_axis, w * dt) * v.q).normalized();
+        }
+    }
     // Shaking: numbers keep spinning fast until the device settles and the roll lands.
     if (now - last_flicker_ms_ >= 45) {
         last_flicker_ms_ = now;
@@ -425,6 +540,7 @@ void DiceScreen::animate(uint32_t now) {
 }
 
 void DiceScreen::draw_tray(lv_layer_t* layer) {
+    if (shown_3d_) return;  // the 3D canvas covers the tray
     lv_area_t a;
     lv_obj_get_coords(tray_, &a);
     const bool animating = tumbling_ || c_.shaking();
@@ -575,7 +691,7 @@ void DiceScreen::update_overlay() {
         std::vector<Row> right = {{"Enter", c_.has_imu() ? "roll (or shake)" : "roll"},
                                   {"S", "save preset"},           {"L", "load preset"},
                                   {"Tab", "history"},             {"E", "entropy"},
-                                  {"hold Esc", "quit"}};
+                                  {"O", "settings"},              {"hold Esc", "quit"}};
         auto column = [&](const std::vector<Row>& rows, int x, int key_w) {
             int y = 22;
             for (const auto& r : rows) {
@@ -586,6 +702,25 @@ void DiceScreen::update_overlay() {
         };
         column(left, 8, 68);
         column(right, 168, 48);
+        return;
+    }
+
+    if (which == O::Settings) {
+        title("Settings", "F/X move   Enter change");
+        struct Row { const char* name; std::string value; };
+        const Row rows[app::DiceController::kSettingsRows] = {
+            {"Dice look", c_.dice_3d() ? "3D" : "Flat"},
+            {"Sound", c_.sound_on() ? "On" : "Off"},
+        };
+        for (int i = 0; i < app::DiceController::kSettingsRows; ++i) {
+            const bool on = i == c_.settings_selection();
+            auto* row = box(overlay_, 4, 22 + i * 24, kW - 8, 22, on ? LIT_BG : BG, on);
+            lv_obj_set_style_radius(row, 3, 0);
+            label(row, &lv_font_montserrat_14, on ? TEAL : TXT, 8, 3, 160, LV_TEXT_ALIGN_LEFT, rows[i].name);
+            label(row, &lv_font_montserrat_14, TXT, 170, 3, kW - 8 - 180, LV_TEXT_ALIGN_RIGHT, rows[i].value.c_str());
+        }
+        label(overlay_, &lv_font_montserrat_10, DIM, 8, kLegendY - 15, 300, LV_TEXT_ALIGN_LEFT,
+              "More options (dice colours) later.");
         return;
     }
 

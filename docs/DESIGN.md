@@ -54,8 +54,11 @@
 - **User setting: Flat or 3D.**
 - **v1 ships Flat** (outlines: triangle d4, square d6, diamond d8, kite d10, pentagon d12,
   hexagon d20, d% as two d10s; big number centered; kept d20 teal, dropped one dimmed).
-- **3D (in progress, simulator only):** a hidden "3D lab" (`DICE_LAB=1`) shows one large die,
-  any of the seven (keys 3-9). Not yet in the roller or tested on the device.
+- **3D is the default look** (Settings page, `O`: Dice look 3D / Flat, saved as `look=` in
+  settings.txt). In the tray each die tumbles in place about a random axis, slows, and turns to
+  its result; while shaking they spin continuously. Colours: unrolled dice muted, normal teal,
+  nat 20 green, nat 1 red, the dropped advantage d20 dark grey. Smooth on the device.
+  The hidden "3D lab" (`DICE_LAB=1`) shows one large die, any of the seven (keys 3-9).
   - Real polyhedra (convex hull of the vertices), orthographic view, flat shading from one light,
     darker edge lines; front faces never overlap, so no depth sorting.
   - Numbers are real font glyphs (Montserrat 28) rendered once into alpha bitmaps and painted onto

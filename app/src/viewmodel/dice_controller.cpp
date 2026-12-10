@@ -103,11 +103,15 @@ void DiceController::handle_key(const k::Event& ev) {
         case Overlay::Presets:
             if (ev.pressed) handle_presets_key(ev.code, now);
             return;
+        case Overlay::Settings:
+            if (ev.pressed) handle_settings_key(ev.code, now);
+            return;
         case Overlay::Help:
         case Overlay::History:
         case Overlay::Entropy:
             if (!ev.pressed) return;
             if (ev.code == k::kM) open(Overlay::Help);
+            else if (ev.code == k::kO) open(Overlay::Settings);
             else if (ev.code == k::kTab) open(Overlay::History);
             else if (ev.code == k::kE) open(Overlay::Entropy);
             else if (ev.code == k::kL) open(Overlay::Presets);
@@ -185,6 +189,7 @@ void DiceController::handle_main_key(uint16_t code, uint64_t now) {
             break;
         case k::kL: open(Overlay::Presets); break;
         case k::kM: open(Overlay::Help); break;
+        case k::kO: open(Overlay::Settings); break;
         case k::kTab: open(Overlay::History); break;
         case k::kE: open(Overlay::Entropy); break;
         case k::kP:
@@ -199,13 +204,7 @@ void DiceController::handle_main_key(uint16_t code, uint64_t now) {
                      force_d20_ ? 0 : 1500000);
             break;
         }
-        case k::kV:
-            settings_.sound = !settings_.sound;
-            platform::audio::set_muted(!settings_.sound);
-            settings_.save();
-            if (settings_.sound) ++clicks_;  // audible confirmation
-            set_hint(settings_.sound ? "Sound on" : "Sound off", now);
-            break;
+        case k::kV: toggle_sound(now); break;
         default:
             break;
     }
@@ -244,6 +243,48 @@ void DiceController::handle_name_key(uint16_t code, uint64_t now) {
     if (name_.size() < dice::PresetStore::kMaxNameLength) {
         name_ += c;
         ++clicks_;
+    }
+    touch();
+}
+
+void DiceController::toggle_sound(uint64_t now) {
+    settings_.sound = !settings_.sound;
+    platform::audio::set_muted(!settings_.sound);
+    settings_.save();
+    if (settings_.sound) ++clicks_;  // audible confirmation
+    set_hint(settings_.sound ? "Sound on" : "Sound off", now);
+}
+
+void DiceController::handle_settings_key(uint16_t code, uint64_t now) {
+    switch (code) {
+        case k::kF:
+        case k::kUp:
+            settings_sel_ = (settings_sel_ + kSettingsRows - 1) % kSettingsRows;
+            ++clicks_;
+            break;
+        case k::kX:
+        case k::kDown:
+            settings_sel_ = (settings_sel_ + 1) % kSettingsRows;
+            ++clicks_;
+            break;
+        case k::kEnter:
+        case k::kSpace:
+            if (settings_sel_ == 0) {
+                settings_.dice_3d = !settings_.dice_3d;
+                if (!settings_.save()) set_hint("Couldn't write settings file", now, 2500000);
+                ++clicks_;
+            } else {
+                toggle_sound(now);
+            }
+            break;
+        case k::kO:
+            overlay_ = Overlay::None;
+            break;
+        case k::kM:
+            overlay_ = Overlay::Help;
+            break;
+        default:
+            return;
     }
     touch();
 }

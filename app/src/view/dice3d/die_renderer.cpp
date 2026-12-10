@@ -168,15 +168,18 @@ int showing_value(const Polyhedron& die, const Quat& q) {
     return die.vertex_value[size_t(best)];
 }
 
-void draw_die(lv_obj_t* canvas, const Polyhedron& die, const Quat& q, float cx, float cy, float r,
-              const Look& look, const GlyphAtlas& atlas) {
+namespace {
+
+// One die, one pass: with `layer` set, draw its faces into the LVGL layer; otherwise paint its
+// numbers straight into `buf` (which must already hold the rendered faces).
+void draw_pass(lv_layer_t* layer, lv_draw_buf_t* buf, const Polyhedron& die, const Quat& q, float cx, float cy,
+               float r, const Look& look, const GlyphAtlas& atlas) {
     std::vector<V3> pv(die.verts.size());
     for (size_t i = 0; i < die.verts.size(); ++i) pv[i] = q.rotate(die.verts[i]);
 
     // 1. Faces: flat shading from one light, drawn through LVGL. Front faces of a convex solid
     //    never overlap, so no depth sorting is needed.
-    lv_layer_t layer;
-    lv_canvas_init_layer(canvas, &layer);
+    if (layer) {
     for (const auto& f : die.faces) {
         const V3 n = q.rotate(f.normal);
         if (n.z <= 0.f) continue;
@@ -191,7 +194,7 @@ void draw_die(lv_obj_t* canvas, const Polyhedron& die, const Quat& q, float cx, 
             t.p[0] = p0;
             t.p[1] = project(pv[size_t(f.verts[i])], cx, cy, r);
             t.p[2] = project(pv[size_t(f.verts[i + 1])], cx, cy, r);
-            lv_draw_triangle(&layer, &t);
+            lv_draw_triangle(layer, &t);
         }
         // Faces with more than three corners are drawn as a fan of triangles; their anti-aliased
         // shared edges leave a faint seam, so paint over each internal diagonal in the face colour.
@@ -203,7 +206,7 @@ void draw_die(lv_obj_t* canvas, const Polyhedron& die, const Quat& q, float cx, 
             for (size_t i = 2; i + 1 < f.verts.size(); ++i) {
                 seam.p1 = p0;
                 seam.p2 = project(pv[size_t(f.verts[i])], cx, cy, r);
-                lv_draw_line(&layer, &seam);
+                lv_draw_line(layer, &seam);
             }
         }
         lv_draw_line_dsc_t e;  // edges: a slightly darker seam (also hides anti-aliasing gaps)
@@ -213,14 +216,14 @@ void draw_die(lv_obj_t* canvas, const Polyhedron& die, const Quat& q, float cx, 
         for (size_t i = 0; i < f.verts.size(); ++i) {
             e.p1 = project(pv[size_t(f.verts[i])], cx, cy, r);
             e.p2 = project(pv[size_t(f.verts[(i + 1) % f.verts.size()])], cx, cy, r);
-            lv_draw_line(&layer, &e);
+            lv_draw_line(layer, &e);
         }
     }
-    lv_canvas_finish_layer(canvas, &layer);
+    return;
+    }
 
     // 2. Numbers: map each glyph onto its face plane exactly (orthographic view of a plane is an
     //    affine map), inverse-map every covered pixel, and blend with 4x supersampling.
-    lv_draw_buf_t* buf = lv_canvas_get_draw_buf(canvas);
     const int bw = int(buf->header.w), bh = int(buf->header.h);
     const uint32_t stride = buf->header.stride;
 
@@ -296,6 +299,59 @@ void draw_die(lv_obj_t* canvas, const Polyhedron& die, const Quat& q, float cx, 
         if (fit.k <= 0) continue;
         paint(*g, f.center + f.up * fit.shift, f.up, f.normal, height);
     }
+}
+
+}  // namespace
+
+void draw_dice(lv_obj_t* canvas, const std::vector<DieDraw>& dice, const GlyphAtlas& atlas) {
+    if (dice.empty()) return;
+    lv_layer_t layer;  // all faces in one LVGL pass, then all numbers
+    lv_canvas_init_layer(canvas, &layer);
+    for (const auto& d : dice) draw_pass(&layer, nullptr, *d.die, d.q, d.cx, d.cy, d.r, *d.look, atlas);
+    lv_canvas_finish_layer(canvas, &layer);
+    lv_draw_buf_t* buf = lv_canvas_get_draw_buf(canvas);
+    for (const auto& d : dice) draw_pass(nullptr, buf, *d.die, d.q, d.cx, d.cy, d.r, *d.look, atlas);
+}
+
+void draw_die(lv_obj_t* canvas, const Polyhedron& die, const Quat& q, float cx, float cy, float r,
+              const Look& look, const GlyphAtlas& atlas) {
+    draw_dice(canvas, {DieDraw{&die, q, cx, cy, r, &look}}, atlas);
+}
+
+Quat rest_pose(const Polyhedron& d, int value, float tilt_deg, float yaw_deg, float roll_deg) {
+    const float deg = float(M_PI) / 180.f;
+    const V3 X{1, 0, 0}, Y{0, 1, 0}, Z{0, 0, 1};
+    const Quat qr = Quat::axis_angle(Z, roll_deg * deg);
+    if (d.corner_numbers) {
+        // d4: the result corner straight up, one face square to the viewer, turned 30 deg so two
+        // faces show (straight-on it looks flat), seen from above.
+        const int vi = std::max(0, d.vertex_with(value));
+        const Quat qa = Quat::from_to(normalize(d.verts[size_t(vi)]), Y);
+        float best_z = -2;
+        V3 front{0, 0, 1};
+        for (const auto& f : d.faces)
+            if (std::find(f.verts.begin(), f.verts.end(), vi) != f.verts.end()) {
+                const V3 n = qa.rotate(f.normal);
+                if (n.z > best_z) {
+                    best_z = n.z;
+                    front = n;
+                }
+            }
+        const Quat qb = Quat::axis_angle(Y, -std::atan2(front.x, front.z));
+        const Quat qt = Quat::axis_angle(X, tilt_deg * deg);
+        const Quat qy = Quat::axis_angle(Y, (30 + yaw_deg) * deg);
+        return qr * qy * qt * qb * qa;
+    }
+    // Result face toward the viewer with its number upright, tipped back and turned a little so it
+    // reads as a solid.
+    const int face = std::max(0, d.face_with(value));
+    const auto& f = d.faces[size_t(face)];
+    const Quat qa = Quat::from_to(f.normal, Z);
+    const V3 up = qa.rotate(f.up);
+    const Quat qb = Quat::axis_angle(Z, std::atan2(up.x, up.y));
+    const Quat qt = Quat::axis_angle(X, -tilt_deg * deg);
+    const Quat qy = Quat::axis_angle(Y, yaw_deg * deg);
+    return qr * qy * qt * qb * qa;
 }
 
 }  // namespace d3

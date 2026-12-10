@@ -45,6 +45,21 @@ struct Look {
 void draw_die(lv_obj_t* canvas, const Polyhedron& die, const Quat& q, float cx, float cy, float r,
               const Look& look, const GlyphAtlas& atlas);
 
+struct DieDraw {
+    const Polyhedron* die;
+    Quat q;
+    float cx, cy, r;
+    const Look* look;
+};
+
+// Several dice in one go (one LVGL layer pass for all faces, then all numbers). Dice must not
+// overlap on screen.
+void draw_dice(lv_obj_t* canvas, const std::vector<DieDraw>& dice, const GlyphAtlas& atlas);
+
+// Orientation that shows `value` as the result (see the comments in the implementation for the
+// d4). `roll_deg` turns the whole die in the screen plane.
+Quat rest_pose(const Polyhedron& die, int value, float tilt_deg, float yaw_deg, float roll_deg = 0);
+
 // Index of the face pointing most toward the viewer.
 int facing_face(const Polyhedron& die, const Quat& q);
 // The value showing: the face toward the viewer, or for a d4 the corner pointing up.

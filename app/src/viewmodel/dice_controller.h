@@ -6,7 +6,7 @@
 //   A / D               toggle advantage / disadvantage (d20s)
 //   Enter / Space       roll          shake (IMU) rolls too
 //   Backspace           clear dice
-//   S save preset   L presets   Tab history   E entropy   M help
+//   S save preset   L presets   Tab history   E entropy   M help   O settings
 //   V                   sound on/off (saved)    Fn+S / Fn+D  speaker volume
 //   Esc                 close a page; hold to quit
 //   P                   toggle the FPS/CPU overlay (device builds)
@@ -28,7 +28,7 @@ namespace app {
 
 class DiceController {
 public:
-    enum class Overlay { None, History, Entropy, Help, Presets, SaveName };
+    enum class Overlay { None, History, Entropy, Help, Presets, SaveName, Settings };
 
     DiceController(platform::Entropy& entropy, dice::PresetStore& presets, dice::Settings& settings);
 
@@ -46,6 +46,9 @@ public:
     bool quit_requested() const { return quit_; }
     bool perf_overlay() const { return perf_; }
     bool sound_on() const { return settings_.sound; }
+    bool dice_3d() const { return settings_.dice_3d; }
+    int settings_selection() const { return settings_sel_; }
+    static constexpr int kSettingsRows = 2;  // dice look, sound
     // Number of key-click sounds owed since the last call (dice added/removed, list moves, typing).
     int take_clicks() { int c = clicks_; clicks_ = 0; return c; }
     bool has_imu() const { return entropy_.has_imu(); }
@@ -69,6 +72,8 @@ private:
     void handle_main_key(uint16_t code, uint64_t now);
     void handle_presets_key(uint16_t code, uint64_t now);
     void handle_name_key(uint16_t code, uint64_t now);
+    void handle_settings_key(uint16_t code, uint64_t now);
+    void toggle_sound(uint64_t now);
     void open(Overlay o);
     void roll_now();
     void set_hint(const std::string& text, uint64_t now_us, uint64_t ttl_us = 1500000);
@@ -99,6 +104,7 @@ private:
     uint32_t version_ = 1;
 
     int preset_sel_ = 0;
+    int settings_sel_ = 0;
     bool delete_armed_ = false;
     std::string name_;
     bool name_pristine_ = false;

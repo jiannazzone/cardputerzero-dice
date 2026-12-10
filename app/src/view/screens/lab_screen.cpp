@@ -79,40 +79,7 @@ void LabScreen::select(int index) {
     update_hud();
 }
 
-// Face dice: result face toward the viewer, its number upright, then tipped back by the tilt and
-// turned a little so neighbouring faces show and it reads as a solid.
-// d4: the result corner points straight up with one face square to the viewer, seen from above.
-d3::Quat LabScreen::resting_pose(int value) const {
-    const auto& d = die();
-    const d3::V3 X{1, 0, 0}, Y{0, 1, 0}, Z{0, 0, 1};
-    if (d.corner_numbers) {
-        const int vi = std::max(0, d.vertex_with(value));
-        const d3::Quat qa = d3::Quat::from_to(d3::normalize(d.verts[size_t(vi)]), Y);
-        float best_z = -2;
-        d3::V3 front{0, 0, 1};
-        for (const auto& f : d.faces)
-            if (std::find(f.verts.begin(), f.verts.end(), vi) != f.verts.end()) {
-                const d3::V3 n = qa.rotate(f.normal);
-                if (n.z > best_z) {
-                    best_z = n.z;
-                    front = n;
-                }
-            }
-        const d3::Quat qb = d3::Quat::axis_angle(Y, -std::atan2(front.x, front.z));
-        const d3::Quat qt = d3::Quat::axis_angle(X, tilt_deg_ * kDeg);
-        // Turn 30 deg off the front face so two faces show (straight-on, a d4 looks flat).
-        const d3::Quat qy = d3::Quat::axis_angle(Y, (30 + yaw_deg_) * kDeg);
-        return qy * qt * qb * qa;
-    }
-    const int face = std::max(0, d.face_with(value));
-    const auto& f = d.faces[size_t(face)];
-    const d3::Quat qa = d3::Quat::from_to(f.normal, Z);
-    const d3::V3 up = qa.rotate(f.up);
-    const d3::Quat qb = d3::Quat::axis_angle(Z, std::atan2(up.x, up.y));
-    const d3::Quat qt = d3::Quat::axis_angle(X, -tilt_deg_ * kDeg);
-    const d3::Quat qy = d3::Quat::axis_angle(Y, yaw_deg_ * kDeg);
-    return qy * qt * qb * qa;
-}
+d3::Quat LabScreen::resting_pose(int value) const { return d3::rest_pose(die(), value, tilt_deg_, yaw_deg_); }
 
 void LabScreen::roll_to(int value) {
     std::string sources;

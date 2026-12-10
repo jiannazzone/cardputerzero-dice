@@ -15,7 +15,7 @@ enum Code : uint16_t {
     k1 = 2, k2 = 3, k3 = 4, k4 = 5, k5 = 6, k6 = 7, k7 = 8, k8 = 9, k9 = 10, k0 = 11,
     kBackspace = 14,
     kTab = 15,
-    kQ = 16, kW = 17, kE = 18, kR = 19, kT = 20, kP = 25,
+    kQ = 16, kW = 17, kE = 18, kR = 19, kT = 20, kO = 24, kP = 25,
     kEnter = 28,
     kF1 = 59, kF2 = 60,  // Fn+1 / Fn+2: debug, force the next d20 to 1 / 20
     kA = 30, kS = 31, kD = 32, kF = 33, kG = 34, kH = 35, kJ = 36, kK = 37, kL = 38,
