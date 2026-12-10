@@ -465,6 +465,7 @@ target_include_directories(${PROJECT_NAME}_view
         ${LVGL_INCLUDE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/src/view
         ${CMAKE_CURRENT_SOURCE_DIR}/src/view/screens
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/view/dice3d
         ${CMAKE_CURRENT_SOURCE_DIR}/src/app
         ${CMAKE_CURRENT_SOURCE_DIR}/src/viewmodel
         ${CMAKE_CURRENT_SOURCE_DIR}/src/model

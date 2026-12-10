@@ -7,6 +7,7 @@
 
 #include "dice_controller.h"
 #include "dice_screen.h"
+#include "lab_screen.h"
 #include "entropy.h"
 #include "logger.h"
 #include "audio.h"
@@ -15,7 +16,9 @@
 #include "raw_keys.h"
 #include "theme.h"
 
+#include <cstdlib>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
 
@@ -171,12 +174,17 @@ int Application::run() {
     dice::Settings settings = dice::Settings::load();
     LOG_INFO("audio: {}", platform::audio::init() ? "on" : "unavailable");
     DiceController controller(entropy, presets, settings);
-    view::DiceScreen screen(controller);
+    // DICE_LAB=1: the hidden 3D lab (one large d20) instead of the roller.
+    const bool lab_mode = std::getenv("DICE_LAB") != nullptr;
+    std::unique_ptr<view::DiceScreen> screen;
+    std::unique_ptr<view::LabScreen> lab;
+    if (lab_mode) lab = std::make_unique<view::LabScreen>(entropy);
+    else screen = std::make_unique<view::DiceScreen>(controller);
 #if USE_DESKTOP
     Script script(std::getenv("DICE_SCRIPT"));
 #endif
 
-    while (!controller.quit_requested()
+    while (!controller.quit_requested() && !(lab && lab->quit_requested())
 #if USE_DESKTOP
            && simulator_frame.process_events() && !script.quit()
 #endif
