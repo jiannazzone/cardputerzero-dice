@@ -241,11 +241,16 @@ void DiceScreen::tick() {
         std::vector<VDie> before = vdice_;
         build_vdice();
         layout_vdice();
-        if (before.size() == vdice_.size())  // 3D: tumble from wherever each die was
-            for (size_t i = 0; i < vdice_.size(); ++i) vdice_[i].q = before[i].q;
+        const bool same_dice = before.size() == vdice_.size();
+        if (same_dice)  // 3D: tumble from wherever each die was, about the axis it was spinning on
+            for (size_t i = 0; i < vdice_.size(); ++i) {
+                vdice_[i].q = before[i].q;
+                vdice_[i].spin_axis = before[i].spin_axis;
+            }
         vrng_ = std::make_unique<dice::ChaChaRng>(c_.anim_seed());
-        // After a shake the numbers are already spinning, so land a little sooner.
-        start_tumble(was_shaking_ ? 600 : 900, was_shaking_);
+        // After a shake the dice are already spinning: carry that spin on and land sooner.
+        // (If the dice changed, there's no spin to carry, so they get a fresh one.)
+        start_tumble(was_shaking_ ? 450 : 900, was_shaking_ && same_dice);
         pending_flash_ = c_.result() && (c_.result()->any_nat20() || c_.result()->any_nat1());
         seen_version_ = 0;  // force panel refresh below
     }
@@ -425,13 +430,21 @@ void DiceScreen::render_3d() {
     lv_obj_invalidate(canvas_);
 }
 
-void DiceScreen::start_tumble(uint32_t duration_ms, bool /*from_current*/) {
+void DiceScreen::start_tumble(uint32_t duration_ms, bool from_shake) {
     // Flat dice don't move: the numbers on their faces spin like a slot machine, slow down,
     // and land. (Movement and physics are reserved for the 3D look.)
+    // From a shake, the landing continues the shake's motion (same axes, speed and rattle level)
+    // and only slows it down; a fresh spin here would look like a second roll.
+    tumble_gain_ = from_shake ? shake_gain(c_.shake_energy()) : 0.9f;
+    const float shake_w = shake_spin(c_.shake_energy());
     for (auto& v : vdice_) {
         v.flicker = std::to_string(1 + vrand(v.sides_for_flicker));
         // 3D: tumble in place about a random axis, slowing down, then turn to the result.
         v.q_from = v.q;
+        if (from_shake) {
+            v.spin_speed = shake_w;
+            continue;
+        }
         v.spin_axis = d3::normalize({float(int(vrand(201)) - 100), float(int(vrand(201)) - 100),
                                      float(int(vrand(201)) - 100)});
         v.spin_speed = 9.f + float(vrand(700)) / 100.f;
@@ -441,6 +454,11 @@ void DiceScreen::start_tumble(uint32_t duration_ms, bool /*from_current*/) {
     tumble_ms_ = duration_ms;
     update_panel();
 }
+
+// While shaking: 3D spin rate (rad/s) and rattle level, from the shake's energy. The landing after a
+// shake starts from the same values, read at that moment, so the motion carries on unbroken.
+float DiceScreen::shake_spin(float energy) { return 6.f + 10.f * std::clamp(energy, 0.f, 1.5f); }
+float DiceScreen::shake_gain(float energy) { return std::clamp(0.3f + 0.35f * energy, 0.3f, 0.9f); }
 
 // Bigger dice sound lower: playback rate by size (d% is a pair of d10s).
 float DiceScreen::pitch_for(dice::Die d) {
@@ -495,7 +513,7 @@ void DiceScreen::animate(uint32_t now) {
             for (auto& v : vdice_) v.flicker = std::to_string(1 + vrand(v.sides_for_flicker));
             // Rattle clicks per number change, one per die (up to 5), staggered a few ms:
             // more dice sound busier. It slows and softens with the spin.
-            rattle(0.9f - 0.5f * p);
+            rattle(tumble_gain_ * (1.f - 0.55f * p));
         }
         if (p >= 1.f) {
             tumbling_ = false;
@@ -522,7 +540,7 @@ void DiceScreen::animate(uint32_t now) {
     }
     // Shaking: 3D dice spin about wandering axes, faster the harder it's shaken.
     if (shown_3d_) {
-        const float w = 6.f + 10.f * std::clamp(c_.shake_energy(), 0.f, 1.5f);
+        const float w = shake_spin(c_.shake_energy());
         for (auto& v : vdice_) {
             v.spin_axis = d3::normalize(v.spin_axis + d3::V3{float(int(vrand(21)) - 10) / 100.f,
                                                              float(int(vrand(21)) - 10) / 100.f,
@@ -535,7 +553,7 @@ void DiceScreen::animate(uint32_t now) {
         last_flicker_ms_ = now;
         for (auto& v : vdice_) v.flicker = std::to_string(1 + vrand(v.sides_for_flicker));
         // Rattle with the shake: louder the harder it's shaken, a few beats skipped for texture.
-        if (vrand(3)) rattle(std::clamp(0.3f + 0.35f * c_.shake_energy(), 0.3f, 0.9f));
+        if (vrand(3)) rattle(shake_gain(c_.shake_energy()));
     }
     update_panel();
 }

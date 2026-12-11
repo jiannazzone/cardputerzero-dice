@@ -93,7 +93,7 @@ models) is what makes the rolls genuinely unpredictable. Fairness comes from ste
 
 **Variant behaviour**
 - IMU present: shake to roll. Detect |a| deviating from 1 g past a threshold; while shaking, dice
-  tumble on screen and IMU samples pour into the pool; roll resolves ~300 ms after motion stops.
+  tumble on screen and IMU samples pour into the pool; roll resolves ~150 ms after motion stops.
   Enter/Space also rolls.
 - No IMU: Enter/Space rolls; same tumble animation (driven by the PRNG, not physics); hint line
   says "Press ⏎ to roll" instead of "Shake or ⏎".

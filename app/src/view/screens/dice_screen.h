@@ -51,10 +51,12 @@ private:
     void update_panel();
     void update_legend();
     void update_overlay();
-    void start_tumble(uint32_t duration_ms, bool from_current);
+    void start_tumble(uint32_t duration_ms, bool from_shake);
     void animate(uint32_t now_ms);
     void rattle(float gain);
     static float pitch_for(dice::Die d);
+    static float shake_spin(float energy);
+    static float shake_gain(float energy);
     void draw_tray(lv_layer_t* layer);
     bool use_3d() const { return c_.dice_3d(); }
     const d3::Polyhedron& solid_for(dice::Die d) const { return solids_[static_cast<size_t>(d)]; }
@@ -85,6 +87,7 @@ private:
     uint32_t tumble_ms_ = 0;
     bool perf_shown_ = false;
     bool was_shaking_ = false;
+    float tumble_gain_ = 0.9f;  // rattle level a landing starts from (a shake's, after one)
     uint32_t last_flicker_ms_ = 0;
     std::unique_ptr<dice::ChaChaRng> vrng_;
     uint32_t vrng_counter_ = 0;

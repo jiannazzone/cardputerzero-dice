@@ -133,7 +133,7 @@ void Entropy::set_simulated_shake(bool on) {
 }
 
 void Entropy::tick() {
-    if (!has_imu_ && sim_release_us_ && keys::now_us() - sim_release_us_ > 350000) {
+    if (!has_imu_ && sim_release_us_ && keys::now_us() - sim_release_us_ > 150000) {
         sim_release_us_ = 0;
         shaking_ = false;
         energy_ = 0.f;
@@ -159,10 +159,16 @@ void Entropy::imu_loop() {
         return true;
     };
 
-    // Shake detector: exponential moving average of |a| deviation from 1 g (tau ~120 ms).
-    // Starts above 0.35 g; settles after 300 ms below 0.1 g. Tilting barely moves |a|.
-    float ema = 0.f;
-    uint64_t calm_since = 0;
+    // Shake detector on |a| deviation from 1 g (tilting barely moves |a|). Two moving averages:
+    //   slow (tau ~140 ms) starts a shake above 0.35 g, so a single bump doesn't;
+    //   fast (tau ~30 ms) ends it: 150 ms below 0.15 g and the roll fires, so the dice land
+    //   right after the hand stops rather than ~0.6 s later.
+    // After a roll, a new shake can start only once the slow average has come back down (or
+    // 400 ms have passed), so its tail can't immediately start (and roll) a second one, yet
+    // shaking on after a roll that fired early starts a fresh shake rather than being ignored.
+    float ema = 0.f, fast = 0.f;
+    bool armed = true;
+    uint64_t calm_since = 0, rolled_at = 0;
     while (running_) {
         long a[3], g[3] = {0, 0, 0};
         if (!read_axis(0, a[0]) || !read_axis(1, a[1]) || !read_axis(2, a[2])) {
@@ -180,25 +186,29 @@ void Entropy::imu_loop() {
                            accel_scale_ / 9.80665;
         const float dev = static_cast<float>(std::fabs(mag - 1.0));
         ema += 0.08f * (dev - ema);
+        fast += 0.3f * (dev - fast);
         energy_ = ema;
         if (moving) {
             long buf[7] = {a[0], a[1], a[2], g[0], g[1], g[2], long(now)};
             std::lock_guard<std::mutex> lk(mu_);
             pool_.add(dice::EntropyPool::kImu, buf, sizeof buf);
         }
-        if (!shaking_ && ema > 0.35f) {
-            shaking_ = true;
-            calm_since = 0;
-        } else if (shaking_) {
-            if (ema < 0.1f) {
-                if (!calm_since) calm_since = now;
-                if (now - calm_since > 300000) {
-                    shaking_ = false;
-                    shake_roll_ = true;
-                }
-            } else {
+        if (!armed && (ema < 0.15f || now - rolled_at > 400000)) armed = true;
+        if (!shaking_) {
+            if (armed && ema > 0.35f) {
+                shaking_ = true;
                 calm_since = 0;
             }
+        } else if (fast < 0.15f) {
+            if (!calm_since) calm_since = now;
+            if (now - calm_since > 150000) {
+                shaking_ = false;
+                armed = false;
+                rolled_at = now;
+                shake_roll_ = true;
+            }
+        } else {
+            calm_since = 0;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(8));
     }
