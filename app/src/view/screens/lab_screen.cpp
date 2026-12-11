@@ -1,5 +1,7 @@
 #include "lab_screen.h"
 
+#include "dice_colors.h"
+
 #include "crypto.hpp"
 #include "raw_keys.h"
 
@@ -16,17 +18,6 @@ namespace k = platform::keys;
 constexpr int kW = 320, kCanvasH = 146;
 constexpr float kDeg = float(M_PI) / 180.f;
 
-struct Palette {
-    const char* name;
-    uint32_t dark, light, ink;
-};
-constexpr Palette kPalettes[] = {
-    {"teal", 0x063a30, 0x7fd8b8, 0xf4f1e6},
-    {"bone", 0x3a3833, 0xefe9da, 0x23211d},
-    {"red", 0x3d0c0c, 0xe8605c, 0xfff6ea},
-    {"violet", 0x1d1848, 0x8f86e6, 0xfad79a},
-    {"ink", 0x0c0d10, 0x4a5060, 0xe8e6df},
-};
 
 }  // namespace
 
@@ -133,12 +124,12 @@ void LabScreen::key(uint16_t code) {
         case k::kB: tilt_deg_ = std::min(45.f, tilt_deg_ + 3); break;
         case k::kN: look_.number_size = std::max(0.3f, look_.number_size - 0.04f); break;
         case k::kM: look_.number_size = std::min(1.0f, look_.number_size + 0.04f); break;
-        case k::kG: palette_ = (palette_ + 1) % int(sizeof kPalettes / sizeof kPalettes[0]); break;
+        case k::kG: palette_ = (palette_ + 1) % dice::kDiceColorCount; break;
         default: return;
     }
     const float az = light_az_ * kDeg, el = light_el_ * kDeg;
     look_.light = d3::normalize({std::cos(el) * std::sin(az), std::sin(el), std::cos(el) * std::cos(az)});
-    const auto& p = kPalettes[palette_];
+    const auto& p = dice::kDiceColors[palette_];
     look_.body_dark = lv_color_hex(p.dark);
     look_.body_light = lv_color_hex(p.light);
     look_.ink = lv_color_hex(p.ink);
@@ -191,7 +182,7 @@ void LabScreen::update_hud() {
                   "%s  showing %d%s   target %d   tilt %.0f   size %.2f   light %.0f/%.0f   %s\n"
                   "3-9 die  WASD QE spin  Space roll  JK target  T go  F1/F2 min/max  ZC RF light  VB tilt  NM size  G",
                   names[current_], showing, rolling_ ? " (rolling)" : "", target_, tilt_deg_, look_.number_size, light_az_, light_el_,
-                  kPalettes[palette_].name);
+                  dice::kDiceColors[palette_].id);
     lv_label_set_text(hud_, buf);
 }
 

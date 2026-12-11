@@ -1,6 +1,7 @@
 #include "settings.h"
 
 #include "config_files.h"
+#include "dice_colors.h"
 
 #include <fstream>
 
@@ -21,13 +22,14 @@ Settings Settings::load(const std::string& path) {
         if (line == "sound=on") s.sound = true;
         if (line == "look=flat") s.dice_3d = false;
         if (line == "look=3d") s.dice_3d = true;
+        if (line.rfind("color=", 0) == 0) s.dice_color = kDiceColors[dice_color_index(line.substr(6))].id;
     }
     return s;
 }
 
 bool Settings::save(const std::string& path) const {
     return write_private_file(path, std::string("sound=") + (sound ? "on" : "off") + "\nlook=" +
-                                        (dice_3d ? "3d" : "flat") + "\n");
+                                        (dice_3d ? "3d" : "flat") + "\ncolor=" + dice_color + "\n");
 }
 
 }  // namespace dice

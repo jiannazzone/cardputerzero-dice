@@ -135,19 +135,8 @@ DiceScreen::DiceScreen(app::DiceController& controller) : c_(controller) {
         for (const auto& l : solids_[size_t(i)].vertex_label) labels.push_back(l);
     }
     atlas_.build(&lv_font_montserrat_20, labels);
-    auto palette = [](uint32_t dark, uint32_t light, uint32_t ink) {
-        d3::Look l;
-        l.body_dark = lv_color_hex(dark);
-        l.body_light = lv_color_hex(light);
-        l.ink = lv_color_hex(ink);
-        return l;
-    };
-    looks3d_[size_t(Look::Pending)] = palette(0x1b2624, 0x4c6660, 0xa9bcb6);  // not rolled yet
-    looks3d_[size_t(Look::Normal)] = palette(0x063a30, 0x7fd8b8, 0xf4f1e6);
-    looks3d_[size_t(Look::Kept)] = looks3d_[size_t(Look::Normal)];
-    looks3d_[size_t(Look::Dropped)] = palette(0x1c1d20, 0x4a4c52, 0x9a9ca2);
-    looks3d_[size_t(Look::Nat20)] = palette(0x1b4210, 0x6cc04a, 0xf7fff0);
-    looks3d_[size_t(Look::Nat1)] = palette(0x3d0c0c, 0xe8605c, 0xfff6ea);
+    apply_colors();
+    preview_buf_ = lv_draw_buf_create(kPreviewSize, kPreviewSize, LV_COLOR_FORMAT_ARGB8888, 0);
     canvas_buf_ = lv_draw_buf_create(kTrayW, kTrayH, LV_COLOR_FORMAT_ARGB8888, 0);
     canvas_ = lv_canvas_create(root_);
     lv_canvas_set_draw_buf(canvas_, canvas_buf_);
@@ -197,6 +186,7 @@ DiceScreen::~DiceScreen() {
     if (timer_) lv_timer_delete(timer_);
     if (canvas_) lv_obj_delete(canvas_);
     if (canvas_buf_) lv_draw_buf_destroy(canvas_buf_);
+    if (preview_buf_) lv_draw_buf_destroy(preview_buf_);
 }
 
 void DiceScreen::tick_cb(lv_timer_t* t) { static_cast<DiceScreen*>(lv_timer_get_user_data(t))->tick(); }
@@ -257,6 +247,7 @@ void DiceScreen::tick() {
     was_shaking_ = shaking;
 
     if (c_.version() != seen_version_) {
+        if (c_.dice_color() != colors_) apply_colors();  // before the Settings preview redraws
 #if LV_USE_PERF_MONITOR
         if (c_.perf_overlay() != perf_shown_) {
             perf_shown_ = c_.perf_overlay();
@@ -455,6 +446,67 @@ void DiceScreen::start_tumble(uint32_t duration_ms, bool from_shake) {
     update_panel();
 }
 
+// The chosen dice colour: 3D shading for every look, and the flat look's outline colour. Unrolled
+// dice are a muted version of it; crits and the dropped d20 keep fixed colours (see dice_colors.h).
+void DiceScreen::apply_colors() {
+    colors_ = c_.dice_color();
+    const auto& p = dice::kDiceColors[colors_];
+    auto look = [](uint32_t dark, uint32_t light, uint32_t ink) {
+        d3::Look l;
+        l.body_dark = lv_color_hex(dark);
+        l.body_light = lv_color_hex(light);
+        l.ink = lv_color_hex(ink);
+        return l;
+    };
+    auto mute = [](uint32_t c, uint32_t grey, int keep_pct) {  // blend toward a grey
+        auto ch = [&](int s) { return ((int(c >> s & 0xff) * keep_pct + int(grey >> s & 0xff) * (100 - keep_pct)) / 100) << s; };
+        return uint32_t(ch(16) | ch(8) | ch(0));
+    };
+    looks3d_[size_t(Look::Normal)] = look(p.dark, p.light, p.ink);
+    looks3d_[size_t(Look::Kept)] = looks3d_[size_t(Look::Normal)];
+    looks3d_[size_t(Look::Pending)] =  // not rolled yet
+        look(mute(p.dark, 0x1a1c1e, 40), mute(p.light, 0x50555a, 40), mute(p.ink, 0xa0a4a6, 50));
+    looks3d_[size_t(Look::Dropped)] = look(0x1c1d20, 0x4a4c52, 0x9a9ca2);
+    looks3d_[size_t(Look::Nat20)] = look(0x1b4210, 0x6cc04a, 0xf7fff0);
+    looks3d_[size_t(Look::Nat1)] = p.nat1_ink ? look(p.nat1_dark, p.nat1_light, p.nat1_ink)
+                                              : look(0x3d0c0c, 0xe8605c, 0xfff6ea);
+    flat_color_ = lv_color_hex(p.flat);
+}
+
+// Settings page: one d20 in the chosen colour and look.
+void DiceScreen::draw_preview(lv_obj_t* canvas) {
+    lv_canvas_fill_bg(canvas, BG, LV_OPA_COVER);
+    constexpr float c = kPreviewSize / 2.f;
+    if (c_.dice_3d()) {
+        const auto& s = solid_for(dice::Die::D20);
+        d3::draw_die(canvas, s, d3::rest_pose(s, 17, s.rest_tilt_deg, 14.f), c, c, c * 0.86f,
+                     looks3d_[size_t(Look::Normal)], atlas_);
+        return;
+    }
+    lv_layer_t layer;
+    lv_canvas_init_layer(canvas, &layer);
+    const auto pts = outline(dice::Die::D20, c * 0.8f, 0.f);
+    lv_draw_line_dsc_t ld;
+    lv_draw_line_dsc_init(&ld);
+    ld.color = flat_color_;
+    ld.width = 2;
+    ld.round_start = ld.round_end = 1;
+    for (size_t i = 0; i < pts.size(); ++i) {
+        ld.p1 = {c + pts[i].x, c + pts[i].y};
+        ld.p2 = {c + pts[(i + 1) % pts.size()].x, c + pts[(i + 1) % pts.size()].y};
+        lv_draw_line(&layer, &ld);
+    }
+    lv_draw_label_dsc_t td;
+    lv_draw_label_dsc_init(&td);
+    td.color = flat_color_;
+    td.font = &lv_font_montserrat_20;
+    td.align = LV_TEXT_ALIGN_CENTER;
+    td.text = "17";
+    lv_area_t a = {0, int32_t(c - 11), kPreviewSize - 1, int32_t(c + 11)};
+    lv_draw_label(&layer, &td, &a);
+    lv_canvas_finish_layer(canvas, &layer);
+}
+
 // While shaking: 3D spin rate (rad/s) and rattle level, from the shake's energy. The landing after a
 // shake starts from the same values, read at that moment, so the motion carries on unbroken.
 float DiceScreen::shake_spin(float energy) { return 6.f + 10.f * std::clamp(energy, 0.f, 1.5f); }
@@ -568,8 +620,8 @@ void DiceScreen::draw_tray(lv_layer_t* layer) {
         bool fill = false;
         switch (v.look) {
             case Look::Pending: stroke = PENDING; text = TXT; break;
-            case Look::Normal: break;
-            case Look::Kept: stroke = TEAL; text = TEAL; break;
+            case Look::Normal:
+            case Look::Kept: stroke = flat_color_; text = flat_color_; break;
             case Look::Dropped: stroke = DROP; text = DROP; break;
             case Look::Nat20: stroke = GREEN; text = GREEN; fill = true; break;
             case Look::Nat1: stroke = RED; text = RED; fill = true; break;
@@ -725,21 +777,29 @@ void DiceScreen::update_overlay() {
     }
 
     if (which == O::Settings) {
-        title("Settings", "F/X move   Enter change");
+        using C = app::DiceController;
+        title("Settings", "F/X move   Z/C change");
         struct Row { const char* name; std::string value; };
-        const Row rows[app::DiceController::kSettingsRows] = {
+        Row rows[C::kSettingsRows] = {
             {"Dice look", c_.dice_3d() ? "3D" : "Flat"},
+            {"Dice colour", dice::kDiceColors[c_.dice_color()].name},
             {"Sound", c_.sound_on() ? "On" : "Off"},
         };
-        for (int i = 0; i < app::DiceController::kSettingsRows; ++i) {
+        auto& sel = rows[c_.settings_selection()].value;  // the selected value shows it can change
+        sel = "< " + sel + " >";
+        constexpr int kRowW = kW - 8 - kPreviewSize - 6;
+        for (int i = 0; i < C::kSettingsRows; ++i) {
             const bool on = i == c_.settings_selection();
-            auto* row = box(overlay_, 4, 22 + i * 24, kW - 8, 22, on ? LIT_BG : BG, on);
+            auto* row = box(overlay_, 4, 22 + i * 24, kRowW, 22, on ? LIT_BG : BG, on);
             lv_obj_set_style_radius(row, 3, 0);
-            label(row, &lv_font_montserrat_14, on ? TEAL : TXT, 8, 3, 160, LV_TEXT_ALIGN_LEFT, rows[i].name);
-            label(row, &lv_font_montserrat_14, TXT, 170, 3, kW - 8 - 180, LV_TEXT_ALIGN_RIGHT, rows[i].value.c_str());
+            label(row, &lv_font_montserrat_14, on ? TEAL : TXT, 8, 3, 110, LV_TEXT_ALIGN_LEFT, rows[i].name);
+            label(row, &lv_font_montserrat_14, TXT, 110, 3, kRowW - 118, LV_TEXT_ALIGN_RIGHT, rows[i].value.c_str());
         }
-        label(overlay_, &lv_font_montserrat_10, DIM, 8, kLegendY - 15, 300, LV_TEXT_ALIGN_LEFT,
-              "More options (dice colours) later.");
+        // Live preview of the dice colour, in whichever look is chosen.
+        auto* pv = lv_canvas_create(overlay_);
+        lv_canvas_set_draw_buf(pv, preview_buf_);
+        lv_obj_set_pos(pv, kW - 4 - kPreviewSize, 22);
+        draw_preview(pv);
         return;
     }
 

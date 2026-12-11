@@ -267,16 +267,25 @@ void DiceController::handle_settings_key(uint16_t code, uint64_t now) {
             settings_sel_ = (settings_sel_ + 1) % kSettingsRows;
             ++clicks_;
             break;
-        case k::kEnter:
-        case k::kSpace:
-            if (settings_sel_ == 0) {
+        // Every row changes the same way: Z / C step its value back / forward (the Fn arrows too).
+        case k::kZ:
+        case k::kC:
+        case k::kLeft:
+        case k::kRight: {
+            const bool back = code == k::kZ || code == k::kLeft;
+            if (settings_sel_ == kRowColor) {
+                const int n = dice::kDiceColorCount;
+                settings_.dice_color = dice::kDiceColors[(dice_color() + (back ? n - 1 : 1)) % n].id;
+            } else if (settings_sel_ == kRowLook) {
                 settings_.dice_3d = !settings_.dice_3d;
-                if (!settings_.save()) set_hint("Couldn't write settings file", now, 2500000);
-                ++clicks_;
             } else {
                 toggle_sound(now);
+                break;
             }
+            if (!settings_.save()) set_hint("Couldn't write settings file", now, 2500000);
+            ++clicks_;
             break;
+        }
         case k::kO:
             overlay_ = Overlay::None;
             break;

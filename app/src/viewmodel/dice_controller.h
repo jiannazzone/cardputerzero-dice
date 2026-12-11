@@ -6,7 +6,7 @@
 //   A / D               toggle advantage / disadvantage (d20s)
 //   Enter / Space       roll          shake (IMU) rolls too
 //   Backspace           clear dice
-//   S save preset   L presets   Tab history   E entropy   M help   O settings
+//   S save preset   L presets   Tab history   E entropy   M help   O settings (F/X move, Z/C change)
 //   V                   sound on/off (saved)    Fn+S / Fn+D  speaker volume
 //   Esc                 close a page; hold to quit
 //   P                   toggle the FPS/CPU overlay (device builds)
@@ -14,6 +14,7 @@
 // Pages are modal: while one is open, keys act on that page only.
 #pragma once
 
+#include "dice_colors.h"
 #include "dice_model.h"
 #include "entropy.h"
 #include "presets.h"
@@ -47,8 +48,9 @@ public:
     bool perf_overlay() const { return perf_; }
     bool sound_on() const { return settings_.sound; }
     bool dice_3d() const { return settings_.dice_3d; }
+    int dice_color() const { return dice::dice_color_index(settings_.dice_color); }  // into kDiceColors
     int settings_selection() const { return settings_sel_; }
-    static constexpr int kSettingsRows = 2;  // dice look, sound
+    enum SettingsRow { kRowLook, kRowColor, kRowSound, kSettingsRows };
     // Number of key-click sounds owed since the last call (dice added/removed, list moves, typing).
     int take_clicks() { int c = clicks_; clicks_ = 0; return c; }
     bool has_imu() const { return entropy_.has_imu(); }

@@ -55,6 +55,8 @@ private:
     void animate(uint32_t now_ms);
     void rattle(float gain);
     static float pitch_for(dice::Die d);
+    void apply_colors();
+    void draw_preview(lv_obj_t* canvas);
     static float shake_spin(float energy);
     static float shake_gain(float energy);
     void draw_tray(lv_layer_t* layer);
@@ -99,6 +101,10 @@ private:
     std::array<d3::Look, 6> looks3d_{};  // indexed like Look
     lv_obj_t* canvas_ = nullptr;
     lv_draw_buf_t* canvas_buf_ = nullptr;
+    static constexpr int kPreviewSize = 84;   // Settings page colour preview
+    lv_draw_buf_t* preview_buf_ = nullptr;
+    int colors_ = -1;                         // applied kDiceColors index
+    lv_color_t flat_color_{};                 // flat look: outline and number of rolled dice
     bool shown_3d_ = false;
     uint32_t last_frame_ms_ = 0;
 };

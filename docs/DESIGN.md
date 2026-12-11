@@ -18,6 +18,7 @@
 | `L` | Preset list: `F`/`X` move, Enter load, Backspace twice delete |
 | `M` | Help page listing every key ("M help" always shown under the total) |
 | `E` | Entropy view (what fed the last roll) |
+| `O` | Settings (dice look, dice colour, sound): `F`/`X` move, `Z`/`C` change the value (no Fn) |
 | `V` | Sound on/off (saved in `~/.config/cardputer-dice/settings.txt`) |
 | Fn+S / Fn+D | Device speaker volume −/+ 5% (PipeWire `wpctl`) |
 | Fn+1 / Fn+2 | **Debug:** next roll's kept d20s land on 1 / 20 (one shot, press again to cancel; not on the help page) |
@@ -57,6 +58,12 @@
 - **User setting: Flat or 3D.**
 - **v1 ships Flat** (outlines: triangle d4, square d6, diamond d8, kite d10, pentagon d12,
   hexagon d20, d% as two d10s; big number centered; kept d20 teal, dropped one dimmed).
+- **Dice colour** (Settings page, `O`, saved as `color=`): one named palette for every die
+  (teal default, bone, red, amber, blue, violet, rose, onyx), cycled with Z / C and
+  previewed live as a d20 in the current look. 3D uses its shading and number colour; flat uses its
+  outline/number colour. Unrolled dice show a muted version. Crits (green / red) and the dropped d20
+  (grey) keep fixed colours; red dice get a near-black nat 1 with red numbers, onyx gets gold
+  numbers so it never reads as the dropped die. Palettes live in `app/src/model/dice_colors.h`.
 - **3D is the default look** (Settings page, `O`: Dice look 3D / Flat, saved as `look=` in
   settings.txt). In the tray each die tumbles in place about a random axis, slows, and turns to
   its result; while shaking they spin continuously. Colours: unrolled dice muted, normal teal,
@@ -81,5 +88,6 @@
   - Superseded first attempt: `docs/prototypes/dice-3d.html`.
 
 ## Open
-- **Later:** let users choose dice colours (3D look; the lab already has five test palettes:
-  teal, bone, red, violet, ink).
+- Test on a Lite (no IMU) unit.
+- d% numbers are small on the 3D d10 faces.
+- Application Store listing: fill the `app-builder.json` store fields and take screenshots.
